@@ -1,6 +1,6 @@
 # Cancela / catraca (abrir e fechar)
 
-Funções para acionar a cancela, independentes do equipamento. **Por enquanto são simuladas:** só escrevem no log que a cancela foi aberta ou fechada. O protocolo real será acrescentado depois, sem mudar o restante do código.
+Funções para acionar a cancela, independentes do equipamento. **São simuladas, por decisão de escopo da equipe:** só escrevem no log que a cancela foi aberta ou fechada. A arquitetura 6c não tem contrato de atuador de cancela, e não há equipamento. Se um dia houver, o protocolo real entra como um driver novo (seção "Como acrescentar um protocolo real"), sem mudar o restante do código.
 
 ## Como usar
 
@@ -17,7 +17,7 @@ await fecharCancela("cam-saida");                   // fecha a cancela de saída
 |---|---|
 | `<CNPJ>/cam-entrada` | `entrada` da empresa desse CNPJ |
 | `<CNPJ>/cam-saida` | `saida` da empresa desse CNPJ |
-| `cam-entrada` / `cam-saida` | `entrada` / `saida` sem empresa ("genérica"; formato antigo, mantido por compatibilidade) |
+| `cam-entrada` / `cam-saida` | `entrada` / `saida` sem empresa ("genérica"; formato antigo, mantido por compatibilidade, para não gerar erros na semana de testes de homologação (a build `inf_a8` da Jetson publica `cam-entrada`)) |
 
 Os formatos ficam em `backend/src/cancela/camera.js`. Maiúsculas e espaços nas pontas são ignorados; o CNPJ tem 14 dígitos, sem pontuação. Um `source_id` fora desses formatos gera um **erro claro** e **nenhuma cancela é acionada**.
 
