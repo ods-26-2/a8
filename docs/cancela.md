@@ -1,6 +1,6 @@
 # Cancela / catraca (abrir e fechar)
 
-Funções para acionar a cancela, independentes do equipamento. **Por enquanto são simuladas:** só escrevem no log que a cancela foi aberta ou fechada. O protocolo real será acrescentado depois, sem mudar o restante do código.
+Funções para acionar a cancela, independentes do equipamento. **São simuladas, por decisão de escopo da equipe:** só escrevem no log que a cancela foi aberta ou fechada. A arquitetura 6c não tem contrato de atuador de cancela, e não há equipamento. Se um dia houver, o protocolo real entra como um driver novo (seção "Como acrescentar um protocolo real"), sem mudar o restante do código.
 
 ## Como usar
 

@@ -20,6 +20,7 @@ Pontos importantes:
 - Os dados do banco ficam no volume `mysql_data`, então sobrevivem a `docker compose down`.
 - Dentro da rede do Docker, os serviços se encontram pelo **nome do serviço**. Por isso o backend acessa o banco em `mysql`, e não em `localhost`.
 - O banco **não** é acessível de fora do Docker (porta não publicada). Veja a seção 5 se precisar de um cliente como Workbench.
+- O `backend` e o `frontend` rodam **sem root** (usuário `node` da imagem do Node): `docker exec a8-backend whoami` responde `node`.
 
 **Arquivos opcionais do Compose.** Só valem quando incluídos com `-f` (o `docker compose` sozinho os ignora):
 
@@ -196,7 +197,10 @@ Isso também só vale para bancos criados do zero.
 | O erro acima voltou depois de `docker compose restart backend` | a ponte ficou presa à rede antiga do backend | `docker compose -f docker-compose.yml -f docker-compose.ponte.yml up -d --force-recreate backend kafka-ponte` |
 | Timeout ou `Connection timed out` para `172.18.4.56` dentro do container, mas o PC alcança | a rede do Compose está em `172.18.0.0/16` | usar `-f docker-compose.rede.yml` (seção 1), depois de `docker compose down` |
 | `Pool overlaps with other one on this address space` | a faixa do `docker-compose.rede.yml` colide com outra rede do Docker | trocar o terceiro número da faixa no arquivo (ex.: `10.187.88.0/24`) e subir de novo |
-| `[KAFKA]` com `Table 'a8.Veiculo_Empresa' doesn't exist` | banco novo sem as tabelas | seção 3.3 e recriar backend e ponte |
+| `[KAFKA]` com `Table 'a8.Veiculo_Empresa' doesn't exist` | banco novo sem as tabelas | seção 3.3 e `docker compose restart backend` (depois de 5 tentativas o consumidor desiste da mensagem e espera; o restart recomeça limpo) |
+| `[KAFKA] ... EHOSTUNREACH` ou timeout para `172.18.4.56` / `200.17.66.56` | `backend/.env` ainda com o broker da Jetson | trocar para `KAFKA_BROKER=34.66.235.91:9093` e `docker compose up -d --force-recreate backend` |
+| Algumas leituras não aparecem no log | outro backend (nuvem ou laboratório) ligado com o mesmo `KAFKA_GROUP_ID` divide as mensagens | usar outro grupo no `backend/.env` local (ex.: `A8-acesso-local`) |
+| `Falha no JWT: jwt expired` no log | o navegador usa um login antigo (ex.: depois de recriar o banco) | entrar de novo no app |
 
 ## 8. Referência rápida
 

@@ -101,7 +101,7 @@ Quando o resultado é `liberado`, o consumidor também **aciona a cancela** da c
 [KAFKA] BRA2E19 (car, confiança 0.97) câmera 98765432000110/cam-saida -> liberado (saida)
 ```
 
-**Sobre `confidence`.** O I7 envia a **menor** confiança entre os 7 caracteres da placa (0 a 1), que foi a medida que melhor separou leituras certas de erradas. Nos testes do I7 (800 imagens), com 0,9 de mínimo, cerca de 74% das leituras passam e ~1,5% das que passam estão erradas. Leituras abaixo disso ficam como `baixa_confianca`, para conferência manual. Se a confiança estiver baixa, o banco nem é consultado.
+**Sobre `confidence`.** O I7 envia a **menor** confiança entre os 7 caracteres da placa (0 a 1), que foi a medida que melhor separou leituras certas de erradas. Nos testes do I7 (800 imagens), com 0,9 de mínimo, cerca de 74% das leituras passam e ~1,5% das que passam estão erradas. Leituras abaixo disso ficam como `baixa_confianca` e não liberam (não há conferência manual, por decisão de escopo). No vídeo e no P4, o I7 só publica leituras com confiança de pelo menos 0,9, então elas quase não chegam. Se a confiança estiver baixa, o banco nem é consultado.
 
 **Horários.** A hora da leitura chega em UTC (`occurred_at`). Os períodos de convidados são guardados como o app os digita (horário local, sem fuso), então a comparação converte a hora da leitura para `FUSO_HORARIO`.
 
@@ -124,11 +124,11 @@ npm test
 
 **Com o I7 de verdade:** com o consumidor ligado, cadastre um veículo na empresa com a placa que será lida e peça à equipe do I7 para publicar uma leitura (`PUBLICACAO_MODO=kafka`, poucas imagens), com `SOURCE_ID=<CNPJ da empresa>/cam-entrada` (ou `/cam-saida`) no `.env` do I7. Confira a linha `[KAFKA] ... -> liberado` em `docker logs a8-backend --tail 20`.
 
-Evite deixar um consumidor de teste rodando em segundo plano: o broker é compartilhado por todas as squads. Também não deixe dois backends (por exemplo, nuvem e laboratório) ligados com o mesmo `KAFKA_GROUP_ID`: eles dividem as mensagens entre si.
+Evite deixar um consumidor de teste rodando em segundo plano: o broker é compartilhado por todas as squads. Também não deixe dois backends (por exemplo, nuvem e laboratório) ligados com o mesmo `KAFKA_GROUP_ID`: eles dividem as mensagens entre si. Para testar no seu computador com o da nuvem ligado, use outro grupo no `backend/.env` local (ex.: `KAFKA_GROUP_ID=A8-acesso-local`).
 
 ## 5. Limitações e próximos passos
 
 - **Câmeras no formato antigo** (`cam-entrada` sem CNPJ) continuam procurando em qualquer empresa, por compatibilidade. Quando todas as câmeras usarem `<CNPJ>/cam-...`, o formato antigo pode ser retirado (`backend/src/cancela/camera.js`).
 - **Ponte para o broker da Jetson** (seção 1.4): só para testes no Kafka local da Jetson, enquanto ela anunciar `localhost:9092`. Com o Kafka da nuvem não é usada.
-- **A cancela é simulada** (só escreve no log) até haver protocolo/equipamento real, e o consumidor **não guarda histórico** de leituras.
+- **A cancela é simulada** (só escreve no log) e o consumidor **não guarda histórico** de leituras: as duas coisas são decisões de escopo da equipe (ver [`cancela.md`](cancela.md) e o `MUDANCAS_VER5.md` do repositório do I7).
 - O tópico `ods.i7.plate_read` segue o padrão das outras squads (`ods.<componente>.<evento>`); o guia do Kafka sugere `ods.veiculo.placa_lida` para o I7. Se a TRA-1 decidir mudar, basta trocar `KAFKA_TOPICO`.
