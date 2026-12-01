@@ -9,29 +9,30 @@ A cancela é decidida pelo **`source_id` da câmera** que leu a placa, o mesmo c
 ```js
 const { abrirCancela, fecharCancela } = require("./src/cancela");
 
-await abrirCancela("cam-entrada");  // abre a cancela de entrada
-await fecharCancela("cam-saida");   // fecha a cancela de saída
+await abrirCancela("12345678000190/cam-entrada");  // abre a cancela de entrada da empresa desse CNPJ
+await fecharCancela("cam-saida");                   // fecha a cancela de saída "genérica" (formato antigo)
 ```
 
 | `source_id` da câmera | Cancela |
 |---|---|
-| `cam-entrada` | `entrada` |
-| `cam-saida` | `saida` |
+| `<CNPJ>/cam-entrada` | `entrada` da empresa desse CNPJ |
+| `<CNPJ>/cam-saida` | `saida` da empresa desse CNPJ |
+| `cam-entrada` / `cam-saida` | `entrada` / `saida` sem empresa ("genérica"; formato antigo, mantido por compatibilidade) |
 
-Por enquanto o I7 só publica `cam-entrada`. A tabela fica em `CANCELA_POR_SOURCE_ID`, em `backend/src/cancela/index.js`; para acrescentar uma câmera, acrescente uma linha. Maiúsculas e espaços são ignorados. Um `source_id` que não está na tabela gera um **erro claro** e **nenhuma cancela é acionada**.
+Os formatos ficam em `backend/src/cancela/camera.js`. Maiúsculas e espaços nas pontas são ignorados; o CNPJ tem 14 dígitos, sem pontuação. Um `source_id` fora desses formatos gera um **erro claro** e **nenhuma cancela é acionada**.
 
-Cada chamada devolve `{ acao, cancela, sourceId, driver, em }` (por exemplo, `{ acao: "abrir", cancela: "entrada", sourceId: "cam-entrada", driver: "simulado", em: "2026-11-04T13:50:03.681Z" }`). No log:
+Cada chamada devolve `{ acao, cancela, cnpj, descricao, sourceId, driver, em }` (por exemplo, `{ acao: "abrir", cancela: "entrada", cnpj: "12345678000190", descricao: "cancela de entrada da empresa Condomínio Sol", ... }`). O nome da empresa vem do banco (`Empresa.Nome`, pelo CNPJ); se o CNPJ não existir ou o banco falhar, o texto usa o CNPJ, e a cancela abre do mesmo jeito. No log:
 
 ```
-[CANCELA] ABRIR  cancela=entrada (simulado: nenhuma cancela foi acionada)
-[CANCELA] FECHAR cancela=saida (simulado: nenhuma cancela foi acionada)
+[CANCELA] cancela de entrada da empresa Condomínio Sol foi aberta (simulado: nenhuma cancela foi acionada)
+[CANCELA] cancela de saída genérica foi fechada (simulado: nenhuma cancela foi acionada)
 ```
 
 Se o equipamento falhar, a função **lança o erro**: quem chamou decide o que fazer (tentar de novo, avisar, não liberar).
 
 ## Como funciona
 
-O a8 só conhece `abrirCancela(sourceId)` e `fecharCancela(sourceId)`. A tabela acima traduz o `source_id` em `entrada` ou `saida`, e quem fala com o equipamento é um **driver**, escolhido no `backend/.env`:
+O a8 só conhece `abrirCancela(sourceId)` e `fecharCancela(sourceId)`. A tabela acima traduz o `source_id` em `entrada` ou `saida` (e na empresa), e quem fala com o equipamento é um **driver**, que recebe `abrir(cancela, descricao)` / `fechar(cancela, descricao)`, escolhido no `backend/.env`:
 
 | Variável | Padrão | O que faz |
 |---|---|---|
@@ -39,7 +40,8 @@ O a8 só conhece `abrirCancela(sourceId)` e `fecharCancela(sourceId)`. A tabela 
 
 ```
 backend/src/cancela/
-├── index.js              abrirCancela, fecharCancela, tabela source_id -> cancela e registro de drivers
+├── index.js              abrirCancela, fecharCancela, texto do log e registro de drivers
+├── camera.js             formatos de source_id aceitos: <CNPJ>/cam-entrada, <CNPJ>/cam-saida, cam-entrada, cam-saida
 └── drivers/
     └── simulado.js       driver que só escreve no log
 ```
@@ -51,8 +53,8 @@ backend/src/cancela/
    function criarDriverMeuProtocolo() {
      return {
        nome: "meu-protocolo",
-       async abrir(cancela) { /* cancela = "entrada" ou "saida"; envie o comando de abrir e lance um erro se falhar */ },
-       async fechar(cancela) { /* envie o comando de fechar */ },
+       async abrir(cancela, descricao) { /* cancela = "entrada" ou "saida"; descricao = texto para o log; envie o comando de abrir e lance um erro se falhar */ },
+       async fechar(cancela, descricao) { /* envie o comando de fechar */ },
      };
    }
    module.exports = { criarDriverMeuProtocolo };
@@ -96,10 +98,10 @@ Variáveis do `backend/.env` (`0` desliga a regra):
 No log, um carro liberado aparece assim:
 
 ```
-[KAFKA] BRA2E19 (car, confiança 0.97) câmera cam-entrada -> liberado (veiculo_vinculado)
-[CANCELA] ABRIR  cancela=entrada (simulado: nenhuma cancela foi acionada)
+[KAFKA] BRA2E19 (car, confiança 0.97) câmera 12345678000190/cam-entrada -> liberado (veiculo_vinculado)
+[CANCELA] cancela de entrada da empresa Condomínio Sol foi aberta (simulado: nenhuma cancela foi acionada)
 ... 10 s depois ...
-[CANCELA] FECHAR cancela=entrada (simulado: nenhuma cancela foi acionada)
+[CANCELA] cancela de entrada da empresa Condomínio Sol foi fechada (simulado: nenhuma cancela foi acionada)
 ```
 
 Quem decide o fechamento por sensor (fechar ao detectar a passagem, em vez de por tempo) é uma regra a combinar quando houver o equipamento.

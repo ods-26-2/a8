@@ -4,6 +4,7 @@
 // não causa efeito duplicado (guia do Kafka, seção 4.4).
 
 const { validarLeituraPlaca } = require("./validarLeituraPlaca");
+const { interpretarSourceId } = require("../cancela/camera");
 
 // Resultados possíveis
 const RESULTADO = {
@@ -28,26 +29,35 @@ function paraHorarioLocal(isoUtc, fuso) {
 }
 
 /**
- * Regra de acesso (PROVISÓRIA: sem filtro por empresa, o evento ainda não traz o CNPJ).
- * Ordem:
+ * Regra de acesso. A câmera (source_id) diz se é entrada ou saída e de qual empresa (CNPJ):
+ * "<CNPJ>/cam-entrada", "<CNPJ>/cam-saida" ou, no formato antigo, "cam-entrada"/"cam-saida" (ver
+ * ../cancela/camera.js). Ordem:
  *   1. confiança abaixo do mínimo            -> baixa_confianca (não libera sozinho)
- *   2. placa vinculada a alguma empresa      -> liberado
- *   3. convidado com o período cobrindo agora -> liberado
- *   4. convidado, mas fora do período        -> negado (convidado_fora_do_periodo)
- *   5. caso contrário                        -> negado (nao_cadastrado)
+ *   2. câmera de SAÍDA                       -> liberado (saida): qualquer placa válida sai, sem consultar o banco
+ *   3. placa vinculada à empresa             -> liberado
+ *   4. convidado da empresa, no período      -> liberado
+ *   5. convidado da empresa, fora do período -> negado (convidado_fora_do_periodo)
+ *   6. caso contrário                        -> negado (nao_cadastrado)
+ * "Da empresa" = do CNPJ da câmera. Sem CNPJ (formato antigo, câmera desconhecida ou sem
+ * source_id), as consultas valem para QUALQUER empresa, como antes (compatibilidade).
  */
 async function decidir(leitura, modelo, config) {
   if (leitura.confianca < config.confiancaMinima) {
     return { resultado: RESULTADO.BAIXA_CONFIANCA, motivo: "confianca_abaixo_do_minimo" };
   }
-  if (await modelo.placaVinculadaAEmpresa(leitura.placa)) {
+  const camera = interpretarSourceId(leitura.sourceId);
+  if (camera && camera.tipo === "saida") {
+    return { resultado: RESULTADO.LIBERADO, motivo: "saida" };
+  }
+  const cnpj = camera ? camera.cnpj : null;
+  if (await modelo.placaVinculadaAEmpresa(leitura.placa, cnpj)) {
     return { resultado: RESULTADO.LIBERADO, motivo: "veiculo_vinculado" };
   }
   const local = paraHorarioLocal(leitura.capturadoEm, config.fusoHorario);
-  if (await modelo.convidadoNoPeriodo(leitura.placa, local)) {
+  if (await modelo.convidadoNoPeriodo(leitura.placa, local, cnpj)) {
     return { resultado: RESULTADO.LIBERADO, motivo: "convidado_no_periodo" };
   }
-  if (await modelo.convidadoCadastrado(leitura.placa)) {
+  if (await modelo.convidadoCadastrado(leitura.placa, cnpj)) {
     return { resultado: RESULTADO.NEGADO, motivo: "convidado_fora_do_periodo" };
   }
   return { resultado: RESULTADO.NEGADO, motivo: "nao_cadastrado" };
