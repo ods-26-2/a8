@@ -6,6 +6,7 @@
 
 const { Kafka, logLevel } = require("kafkajs");
 const PlacaModel = require("../models/PlacaModel");
+const EmpresaModel = require("../models/EmpresaModel");
 const { processarMensagem } = require("./processarLeituraPlaca");
 const { abrirCancela, fecharCancela } = require("../cancela");
 const { criarAcionador } = require("../cancela/acionador");
@@ -37,15 +38,17 @@ function lerConfig(env = process.env) {
 
 /**
  * Inicia o consumidor. Devolve { parar } (desconecta do broker).
- * `deps` existe para teste: { KafkaClasse, modelo, acionador, log }.
+ * `deps` existe para teste: { KafkaClasse, modelo, acionador, nomeDaEmpresa, log }.
  */
 async function iniciarConsumidorPlacas(config = lerConfig(), deps = {}) {
   const { KafkaClasse = Kafka, modelo = PlacaModel, log = console } = deps;
+  // nome da empresa no log da cancela ("cancela de entrada da empresa <nome> foi aberta")
+  const nomeDaEmpresa = deps.nomeDaEmpresa || ((cnpj) => EmpresaModel.findNomeByCnpj(cnpj));
   const acionador =
     deps.acionador ||
     criarAcionador({
-      abrir: abrirCancela,
-      fechar: fecharCancela,
+      abrir: (camera) => abrirCancela(camera, { nomeDaEmpresa }),
+      fechar: (camera) => fecharCancela(camera, { nomeDaEmpresa }),
       fecharAposSegundos: config.fecharAposSegundos,
       janelaRepeticaoSegundos: config.janelaRepeticaoSegundos,
       idadeMaximaSegundos: config.idadeMaximaSegundos,

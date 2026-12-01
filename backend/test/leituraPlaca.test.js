@@ -17,21 +17,31 @@ function fixture(nome) {
 const carro = () => fixture("evento-i7-carro-mercosul.json"); // BRA2E19, confiança 0,97, 11:34:44Z
 const moto = () => fixture("evento-i7-moto-antiga.json"); // MSA2398, confiança 0,62
 
-// Modelo falso, em memória (conta as consultas para provar o que NÃO foi consultado)
+// Modelo falso, em memória (conta as consultas para provar o que NÃO foi consultado).
+// `vinculadas`: placas (de qualquer empresa) ou { placa, cnpj }; `convidados` podem ter `cnpj`.
+// Com `cnpj` na consulta, só vale o que for daquele CNPJ (como o `AND f_CNPJ = ?` do PlacaModel).
 function modeloFalso({ vinculadas = [], convidados = [] } = {}) {
+  const daEmpresa = (item, cnpj) => !cnpj || item.cnpj === cnpj;
+  const vinc = vinculadas.map((v) => (typeof v === "string" ? { placa: v } : v));
   return {
     consultas: 0,
-    async placaVinculadaAEmpresa(placa) {
+    cnpjs: [], // CNPJ recebido em cada consulta
+    async placaVinculadaAEmpresa(placa, cnpj = null) {
       this.consultas += 1;
-      return vinculadas.includes(placa);
+      this.cnpjs.push(cnpj);
+      return vinc.some((v) => v.placa === placa && daEmpresa(v, cnpj));
     },
-    async convidadoCadastrado(placa) {
+    async convidadoCadastrado(placa, cnpj = null) {
       this.consultas += 1;
-      return convidados.some((c) => c.placa === placa);
+      this.cnpjs.push(cnpj);
+      return convidados.some((c) => c.placa === placa && daEmpresa(c, cnpj));
     },
-    async convidadoNoPeriodo(placa, local) {
+    async convidadoNoPeriodo(placa, local, cnpj = null) {
       this.consultas += 1;
-      return convidados.some((c) => c.placa === placa && c.entrada <= local && (!c.saida || c.saida >= local));
+      this.cnpjs.push(cnpj);
+      return convidados.some(
+        (c) => c.placa === placa && daEmpresa(c, cnpj) && c.entrada <= local && (!c.saida || c.saida >= local)
+      );
     },
   };
 }
@@ -162,6 +172,61 @@ test("não exige source_id nem session_id (só aparecem no log, se vierem)", asy
   delete ev.session_id;
   const r = await processar(bytes(ev), modeloFalso({ vinculadas: ["BRA2E19"] }));
   assert.equal(r.resultado, RESULTADO.LIBERADO);
+});
+
+// ------------------------------ entrada, saída e empresa (source_id) ------------------------------
+const CNPJ_A = "12345678000190";
+const CNPJ_B = "98765432000110";
+const naCamera = (ev, sourceId) => ({ ...ev, source_id: sourceId });
+
+test("câmera de saída libera qualquer placa válida, sem consultar o banco", async () => {
+  for (const camera of [`${CNPJ_A}/cam-saida`, "cam-saida", " CAM-SAIDA "]) {
+    const m = modeloFalso();
+    const r = await processar(bytes(naCamera(carro(), camera)), m);
+    assert.equal(r.resultado, RESULTADO.LIBERADO, camera);
+    assert.equal(r.motivo, "saida");
+    assert.equal(m.consultas, 0, "a saída não consulta o banco");
+  }
+});
+
+test("na saída, confiança abaixo do mínimo continua sem liberar", async () => {
+  const r = await processar(bytes(naCamera(moto(), `${CNPJ_A}/cam-saida`)), modeloFalso()); // confiança 0,62
+  assert.equal(r.resultado, RESULTADO.BAIXA_CONFIANCA);
+});
+
+test("entrada com CNPJ: só vale o cadastro daquela empresa", async () => {
+  const entradaA = bytes(naCamera(carro(), `${CNPJ_A}/cam-entrada`));
+
+  const mesma = modeloFalso({ vinculadas: [{ placa: "BRA2E19", cnpj: CNPJ_A }] });
+  const r = await processar(entradaA, mesma);
+  assert.equal(r.resultado, RESULTADO.LIBERADO);
+  assert.equal(r.motivo, "veiculo_vinculado");
+  assert.deepEqual(mesma.cnpjs, [CNPJ_A], "a consulta leva o CNPJ da câmera");
+
+  const outra = modeloFalso({ vinculadas: [{ placa: "BRA2E19", cnpj: CNPJ_B }] });
+  const n = await processar(entradaA, outra);
+  assert.equal(n.resultado, RESULTADO.NEGADO, "placa de outro condomínio não abre este portão");
+  assert.equal(n.motivo, "nao_cadastrado");
+
+  // o evento é 08:34:44 em São Paulo
+  const conv = (cnpj) => ({ placa: "BRA2E19", cnpj, entrada: "2026-11-04 08:00:00", saida: null });
+  assert.equal((await processar(entradaA, modeloFalso({ convidados: [conv(CNPJ_A)] }))).motivo, "convidado_no_periodo");
+  assert.equal((await processar(entradaA, modeloFalso({ convidados: [conv(CNPJ_B)] }))).motivo, "nao_cadastrado");
+});
+
+test("entrada no formato antigo (sem CNPJ) procura em qualquer empresa, como antes", async () => {
+  const m = modeloFalso({ vinculadas: [{ placa: "BRA2E19", cnpj: CNPJ_B }] });
+  const r = await processar(bytes(naCamera(carro(), "cam-entrada")), m);
+  assert.equal(r.resultado, RESULTADO.LIBERADO);
+  assert.deepEqual(m.cnpjs, [null]);
+});
+
+test("nome de câmera fora do padrão NUNCA vira saída", async () => {
+  for (const camera of ["camera-saida", "saida", "cam-s", "123/cam-saida", `${CNPJ_A}/saida`, `x/${CNPJ_A}/cam-saida`]) {
+    const r = await processar(bytes(naCamera(carro(), camera)), modeloFalso());
+    assert.equal(r.resultado, RESULTADO.NEGADO, camera);
+    assert.equal(r.motivo, "nao_cadastrado", camera);
+  }
 });
 
 // ------------------------------ cancela ------------------------------
