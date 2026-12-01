@@ -14,6 +14,12 @@ const EmpresaModel = {
     return rows[0] || null;
   },
 
+  // Só o nome (para o log da cancela); null se o CNPJ não existir
+  async findNomeByCnpj(cnpj) {
+    const [rows] = await pool.execute("SELECT Nome FROM Empresa WHERE CNPJ = ?", [cnpj]);
+    return rows[0] ? rows[0].Nome : null;
+  },
+
   async findByEmail(email) {
     const [rows] = await pool.execute("SELECT CNPJ FROM Empresa WHERE email = ?", [email]);
     return rows[0] || null;

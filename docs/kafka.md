@@ -8,7 +8,15 @@ câmera → I7 → Kafka (ods.i7.plate_read) → backend a8 (consumidor) → con
 
 O consumidor roda dentro do próprio backend (`backend/src/kafka/`). Ele fica **desligado** até `KAFKA_ATIVO=true`, e, se o broker estiver fora do ar, a API continua funcionando normalmente. **Não cria tabelas nem grava nada no banco**: só consulta `Veiculo_Empresa` e `Veiculo_Convidado`.
 
-> **Regra provisória.** O evento do I7 ainda não informa a empresa (CNPJ) do portão, então a conferência procura a placa em **qualquer** empresa. Na prática, uma placa vinculada ao condomínio A é liberada também no portão do B. Quando o I7 passar a enviar o CNPJ (ou a aplicação mapear a câmera para uma empresa), as duas consultas de `backend/src/models/PlacaModel.js` devem ganhar o filtro `AND f_CNPJ = ?`.
+> **Entrada, saída e empresa vêm do `source_id` da câmera** (o I7 usa o valor de `SOURCE_ID` do `.env` dele). Só dois nomes de câmera são aceitos, sem variações:
+>
+> | `source_id` | Significa |
+> |---|---|
+> | `<CNPJ>/cam-entrada` (ex.: `12345678000190/cam-entrada`) | entrada da empresa desse CNPJ (14 dígitos, sem pontuação) |
+> | `<CNPJ>/cam-saida` | saída da empresa desse CNPJ |
+> | `cam-entrada`, `cam-saida` | formato antigo, sem empresa: a entrada procura a placa em **qualquer** empresa. Mantido por compatibilidade |
+>
+> Qualquer outro nome (`camera-saida`, `saida`, `cam-s`...) **nunca** é tratado como saída: a saída abre para qualquer placa válida, e um nome mal digitado abriria o portão. A câmera desconhecida é conferida como entrada sem empresa, e a cancela não é acionada.
 
 ## 1. Configurar
 
@@ -77,15 +85,20 @@ Para cada leitura, nesta ordem (a primeira que se aplica vale):
 | # | Condição | Resultado | Motivo |
 |---|---|---|---|
 | 1 | `confidence` menor que `PLACA_CONFIANCA_MINIMA` | `baixa_confianca` | `confianca_abaixo_do_minimo` |
-| 2 | A placa está em `Veiculo_Empresa` (de qualquer empresa) | `liberado` | `veiculo_vinculado` |
-| 3 | A placa está em `Veiculo_Convidado` e a hora da leitura está entre `data_entrada` e `data_saida` (saída vazia = sem fim) | `liberado` | `convidado_no_periodo` |
-| 4 | A placa consta como convidado, mas a hora da leitura está **fora** do período | `negado` | `convidado_fora_do_periodo` |
-| 5 | Nenhuma das anteriores | `negado` | `nao_cadastrado` |
+| 2 | Câmera de **saída** (`<CNPJ>/cam-saida` ou `cam-saida`): qualquer placa válida sai, sem consultar o banco | `liberado` | `saida` |
+| 3 | A placa está em `Veiculo_Empresa` **da empresa da câmera** | `liberado` | `veiculo_vinculado` |
+| 4 | A placa está em `Veiculo_Convidado` da empresa da câmera e a hora da leitura está entre `data_entrada` e `data_saida` (saída vazia = sem fim) | `liberado` | `convidado_no_periodo` |
+| 5 | A placa consta como convidado da empresa, mas a hora da leitura está **fora** do período | `negado` | `convidado_fora_do_periodo` |
+| 6 | Nenhuma das anteriores | `negado` | `nao_cadastrado` |
+
+"Da empresa da câmera" = do CNPJ do `source_id` (filtro `f_CNPJ` em `PlacaModel.js`). Câmera sem CNPJ (formato antigo) procura em qualquer empresa.
 
 Quando o resultado é `liberado`, o consumidor também **aciona a cancela** da câmera (hoje simulada: só aparece no log; veja [`cancela.md`](cancela.md)). O resultado aparece no log, uma linha por leitura:
 
 ```
-[KAFKA] BRA2E19 (car, confiança 0.97) câmera cam-entrada -> liberado (veiculo_vinculado)
+[KAFKA] BRA2E19 (car, confiança 0.97) câmera 12345678000190/cam-entrada -> liberado (veiculo_vinculado)
+[KAFKA] BRA2E19 (car, confiança 0.97) câmera 98765432000110/cam-entrada -> negado (nao_cadastrado)
+[KAFKA] BRA2E19 (car, confiança 0.97) câmera 98765432000110/cam-saida -> liberado (saida)
 ```
 
 **Sobre `confidence`.** O I7 envia a **menor** confiança entre os 7 caracteres da placa (0 a 1), que foi a medida que melhor separou leituras certas de erradas. Nos testes do I7 (800 imagens), com 0,9 de mínimo, cerca de 74% das leituras passam e ~1,5% das que passam estão erradas. Leituras abaixo disso ficam como `baixa_confianca`, para conferência manual. Se a confiança estiver baixa, o banco nem é consultado.
@@ -109,13 +122,13 @@ cd backend
 npm test
 ```
 
-**Com o I7 de verdade:** com o consumidor ligado, cadastre um veículo na empresa com a placa que será lida e peça à equipe do I7 para publicar uma leitura (`PUBLICACAO_MODO=kafka`, poucas imagens). Confira a linha `[KAFKA] ... -> liberado` em `docker logs a8-backend --tail 20`.
+**Com o I7 de verdade:** com o consumidor ligado, cadastre um veículo na empresa com a placa que será lida e peça à equipe do I7 para publicar uma leitura (`PUBLICACAO_MODO=kafka`, poucas imagens), com `SOURCE_ID=<CNPJ da empresa>/cam-entrada` (ou `/cam-saida`) no `.env` do I7. Confira a linha `[KAFKA] ... -> liberado` em `docker logs a8-backend --tail 20`.
 
 Evite deixar um consumidor de teste rodando em segundo plano: o broker é compartilhado por todas as squads. Também não deixe dois backends (por exemplo, nuvem e laboratório) ligados com o mesmo `KAFKA_GROUP_ID`: eles dividem as mensagens entre si.
 
 ## 5. Limitações e próximos passos
 
-- **Sem filtro por empresa** (veja o aviso no topo). É o primeiro ajuste depois da entrega.
+- **Câmeras no formato antigo** (`cam-entrada` sem CNPJ) continuam procurando em qualquer empresa, por compatibilidade. Quando todas as câmeras usarem `<CNPJ>/cam-...`, o formato antigo pode ser retirado (`backend/src/cancela/camera.js`).
 - **Ponte para o broker da Jetson** (seção 1.4): só para testes no Kafka local da Jetson, enquanto ela anunciar `localhost:9092`. Com o Kafka da nuvem não é usada.
 - **A cancela é simulada** (só escreve no log) até haver protocolo/equipamento real, e o consumidor **não guarda histórico** de leituras.
 - O tópico `ods.i7.plate_read` segue o padrão das outras squads (`ods.<componente>.<evento>`); o guia do Kafka sugere `ods.veiculo.placa_lida` para o I7. Se a TRA-1 decidir mudar, basta trocar `KAFKA_TOPICO`.
