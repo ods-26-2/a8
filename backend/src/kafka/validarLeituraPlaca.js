@@ -94,7 +94,7 @@ function validarLeituraPlaca(evento, schemaEsperado) {
       plateLayout: payload.plate_layout,
       classeVeiculo: payload.class,
       confianca,
-      sourceId: ehTextoNaoVazio(evento.source_id) ? evento.source_id.trim() : null, // só para o log
+      sourceId: ehTextoNaoVazio(evento.source_id) ? evento.source_id.trim() : null, // entrada/saída e CNPJ (cancela/camera.js)
       capturadoEm: instante.toISOString(), // UTC, ex.: 2026-11-04T11:34:44.886Z
     },
   };

@@ -6,6 +6,7 @@
 
 const { Kafka, logLevel } = require("kafkajs");
 const PlacaModel = require("../models/PlacaModel");
+const EmpresaModel = require("../models/EmpresaModel");
 const { processarMensagem } = require("./processarLeituraPlaca");
 const { abrirCancela, fecharCancela } = require("../cancela");
 const { criarAcionador } = require("../cancela/acionador");
@@ -21,7 +22,7 @@ function lerConfig(env = process.env) {
   const confiancaMinima = Number(env.PLACA_CONFIANCA_MINIMA ?? 0.9);
   return {
     ativo: String(env.KAFKA_ATIVO).toLowerCase() === "true",
-    broker: env.KAFKA_BROKER || "200.17.66.56:9092", // Jetson, endereço público (dentro do Dcomp: 172.18.4.56:9092); temporário
+    broker: env.KAFKA_BROKER || "34.66.235.91:9093", // Kafka da nuvem (homologação); configure sempre no .env
     topico: env.KAFKA_TOPICO || "ods.i7.plate_read",
     groupId: env.KAFKA_GROUP_ID || "A8-acesso", // cada componente consumidor usa o seu
     // false: um group.id novo começa nas mensagens NOVAS; true: relê o tópico desde o início
@@ -37,15 +38,17 @@ function lerConfig(env = process.env) {
 
 /**
  * Inicia o consumidor. Devolve { parar } (desconecta do broker).
- * `deps` existe para teste: { KafkaClasse, modelo, acionador, log }.
+ * `deps` existe para teste: { KafkaClasse, modelo, acionador, nomeDaEmpresa, log }.
  */
 async function iniciarConsumidorPlacas(config = lerConfig(), deps = {}) {
   const { KafkaClasse = Kafka, modelo = PlacaModel, log = console } = deps;
+  // nome da empresa no log da cancela ("cancela de entrada da empresa <nome> foi aberta")
+  const nomeDaEmpresa = deps.nomeDaEmpresa || ((cnpj) => EmpresaModel.findNomeByCnpj(cnpj));
   const acionador =
     deps.acionador ||
     criarAcionador({
-      abrir: abrirCancela,
-      fechar: fecharCancela,
+      abrir: (camera) => abrirCancela(camera, { nomeDaEmpresa }),
+      fechar: (camera) => fecharCancela(camera, { nomeDaEmpresa }),
       fecharAposSegundos: config.fecharAposSegundos,
       janelaRepeticaoSegundos: config.janelaRepeticaoSegundos,
       idadeMaximaSegundos: config.idadeMaximaSegundos,

@@ -6,6 +6,8 @@ const {
   abrirCancela,
   fecharCancela,
   cancelaDoSourceId,
+  descreverCancela,
+  interpretarSourceId,
   registrarDriver,
   escolherDriver,
 } = require("../src/cancela");
@@ -27,8 +29,16 @@ test("o source_id da câmera decide a cancela: entrada ou saída", () => {
   assert.equal(cancelaDoSourceId("  CAM-ENTRADA "), "entrada", "ignora maiúsculas e espaços");
 });
 
+test("source_id com CNPJ: '<CNPJ>/cam-entrada' e '<CNPJ>/cam-saida'", () => {
+  assert.deepEqual(interpretarSourceId("12345678000190/cam-entrada"), { tipo: "entrada", cnpj: "12345678000190" });
+  assert.deepEqual(interpretarSourceId(" 12345678000190/CAM-SAIDA "), { tipo: "saida", cnpj: "12345678000190" });
+  assert.deepEqual(interpretarSourceId("cam-entrada"), { tipo: "entrada", cnpj: null }, "formato antigo");
+  assert.equal(cancelaDoSourceId("12345678000190/cam-saida"), "saida");
+});
+
 test("source_id desconhecido ou ausente gera erro claro, listando os conhecidos", () => {
-  for (const ruim of ["cam-garagem", "", undefined, null, 5]) {
+  const variacoes = ["camera-saida", "saida", "cam-s", "123/cam-saida", "12345678000190/cam-garagem", "a/b/c", "12345678000190/"];
+  for (const ruim of ["cam-garagem", "", undefined, null, 5, ...variacoes]) {
     assert.throws(() => cancelaDoSourceId(ruim), /sem cancela associada.*cam-entrada.*cam-saida/);
   }
 });
@@ -118,4 +128,58 @@ test("falha do driver propaga o erro (quem chamou decide o que fazer)", async ()
   await comDriver("quebrado", async () => {
     await assert.rejects(abrirCancela("cam-entrada"), /sem resposta da cancela/);
   });
+});
+
+test("log da cancela: nome da empresa pelo CNPJ ou 'genérica' sem CNPJ", async () => {
+  const nomes = { "12345678000190": "Condomínio Sol" };
+  const nomeDaEmpresa = async (cnpj) => nomes[cnpj] || null;
+  assert.equal(
+    await descreverCancela("12345678000190/cam-entrada", nomeDaEmpresa),
+    "cancela de entrada da empresa Condomínio Sol"
+  );
+  assert.equal(await descreverCancela("cam-saida", nomeDaEmpresa), "cancela de saída genérica");
+  assert.equal(
+    await descreverCancela("98765432000110/cam-saida", nomeDaEmpresa),
+    "cancela de saída da empresa de CNPJ 98765432000110 (não encontrada no banco)"
+  );
+  const bancoFora = async () => {
+    throw new Error("banco fora do ar");
+  };
+  assert.equal(
+    await descreverCancela("12345678000190/cam-entrada", bancoFora),
+    "cancela de entrada da empresa de CNPJ 12345678000190",
+    "falha do banco não impede o log"
+  );
+});
+
+test("o driver recebe 'entrada'/'saida' e o texto; o simulado escreve 'foi aberta'/'foi fechada'", async () => {
+  const chamadas = [];
+  registrarDriver("espiao-texto", () => ({
+    nome: "espiao-texto",
+    async abrir(cancela, descricao) {
+      chamadas.push(["abrir", cancela, descricao]);
+    },
+    async fechar(cancela, descricao) {
+      chamadas.push(["fechar", cancela, descricao]);
+    },
+  }));
+  const nomeDaEmpresa = async () => "Condomínio Sol";
+  await comDriver("espiao-texto", async () => {
+    const a = await abrirCancela("12345678000190/cam-entrada", { nomeDaEmpresa });
+    assert.equal(a.cancela, "entrada");
+    assert.equal(a.cnpj, "12345678000190");
+    assert.equal(a.descricao, "cancela de entrada da empresa Condomínio Sol");
+    await fecharCancela("cam-saida", { nomeDaEmpresa });
+  });
+  assert.deepEqual(chamadas, [
+    ["abrir", "entrada", "cancela de entrada da empresa Condomínio Sol"],
+    ["fechar", "saida", "cancela de saída genérica"],
+  ]);
+
+  const linhas = [];
+  const d = criarDriverSimulado({ log: (m) => linhas.push(m) });
+  await d.abrir("entrada", "cancela de entrada da empresa Condomínio Sol");
+  await d.fechar("saida", "cancela de saída genérica");
+  assert.match(linhas[0], /^\[CANCELA\] cancela de entrada da empresa Condomínio Sol foi aberta \(simulado/);
+  assert.match(linhas[1], /^\[CANCELA\] cancela de saída genérica foi fechada \(simulado/);
 });
