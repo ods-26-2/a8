@@ -14,7 +14,7 @@ O consumidor roda dentro do próprio backend (`backend/src/kafka/`). Ele fica **
 > |---|---|
 > | `<CNPJ>/cam-entrada` (ex.: `12345678000190/cam-entrada`) | entrada da empresa desse CNPJ (14 dígitos, sem pontuação) |
 > | `<CNPJ>/cam-saida` | saída da empresa desse CNPJ |
-> | `cam-entrada`, `cam-saida` | formato antigo, sem empresa: a entrada procura a placa em **qualquer** empresa. Mantido por compatibilidade |
+> | `cam-entrada`, `cam-saida` | formato antigo, sem empresa: a entrada procura a placa em **qualquer** empresa. Mantido por compatibilidade, para não gerar erros na semana de testes de homologação (a build `inf_a8` da Jetson publica `cam-entrada`) |
 >
 > Qualquer outro nome (`camera-saida`, `saida`, `cam-s`...) **nunca** é tratado como saída: a saída abre para qualquer placa válida, e um nome mal digitado abriria o portão. A câmera desconhecida é conferida como entrada sem empresa, e a cancela não é acionada.
 
@@ -128,7 +128,7 @@ Evite deixar um consumidor de teste rodando em segundo plano: o broker é compar
 
 ## 5. Limitações e próximos passos
 
-- **Câmeras no formato antigo** (`cam-entrada` sem CNPJ) continuam procurando em qualquer empresa, por compatibilidade. Quando todas as câmeras usarem `<CNPJ>/cam-...`, o formato antigo pode ser retirado (`backend/src/cancela/camera.js`).
+- **Câmeras no formato antigo** (`cam-entrada` sem CNPJ) continuam procurando em qualquer empresa, por compatibilidade, para não gerar erros na semana de testes de homologação (a build `inf_a8` da Jetson publica `cam-entrada`). Quando todas as câmeras usarem `<CNPJ>/cam-...`, o formato antigo pode ser retirado (`backend/src/cancela/camera.js`).
 - **Ponte para o broker da Jetson** (seção 1.4): só para testes no Kafka local da Jetson, enquanto ela anunciar `localhost:9092`. Com o Kafka da nuvem não é usada.
 - **A cancela é simulada** (só escreve no log) e o consumidor **não guarda histórico** de leituras: as duas coisas são decisões de escopo da equipe (ver [`cancela.md`](cancela.md) e o `MUDANCAS_VER5.md` do repositório do I7).
 - O tópico `ods.i7.plate_read` segue o padrão das outras squads (`ods.<componente>.<evento>`); o guia do Kafka sugere `ods.veiculo.placa_lida` para o I7. Se a TRA-1 decidir mudar, basta trocar `KAFKA_TOPICO`.

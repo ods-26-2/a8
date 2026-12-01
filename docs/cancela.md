@@ -17,7 +17,7 @@ await fecharCancela("cam-saida");                   // fecha a cancela de saída
 |---|---|
 | `<CNPJ>/cam-entrada` | `entrada` da empresa desse CNPJ |
 | `<CNPJ>/cam-saida` | `saida` da empresa desse CNPJ |
-| `cam-entrada` / `cam-saida` | `entrada` / `saida` sem empresa ("genérica"; formato antigo, mantido por compatibilidade) |
+| `cam-entrada` / `cam-saida` | `entrada` / `saida` sem empresa ("genérica"; formato antigo, mantido por compatibilidade, para não gerar erros na semana de testes de homologação (a build `inf_a8` da Jetson publica `cam-entrada`)) |
 
 Os formatos ficam em `backend/src/cancela/camera.js`. Maiúsculas e espaços nas pontas são ignorados; o CNPJ tem 14 dígitos, sem pontuação. Um `source_id` fora desses formatos gera um **erro claro** e **nenhuma cancela é acionada**.
 
