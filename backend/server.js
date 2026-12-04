@@ -11,7 +11,10 @@ const usuarioRoutes = require("./src/routes/usuarioRoutes");
 const veiculoRoutes = require("./src/routes/veiculoRoutes");
 const perfilRoutes = require("./src/routes/perfilRoutes");
 const administradorRoutes = require("./src/routes/administradorRoutes");
+const acessoRoutes = require("./src/routes/acessoRoutes");
+const mosaicoRoutes = require("./src/routes/mosaicoRoutes");
 const { iniciarComReconexao, lerConfig } = require("./src/kafka/consumidorPlacas");
+const { iniciarLimpeza } = require("./src/acessos/limpeza");
 const app = express();
 
 app.use(cors());
@@ -23,6 +26,8 @@ app.use("/api/veiculos", veiculoRoutes);
 app.use("/api/usuarios", perfilRoutes); 
 app.use("/api/usuarios", usuarioRoutes);
 app.use("/api/administradores", administradorRoutes);
+app.use("/api/acessos", acessoRoutes);
+app.use("/api/mosaicos", mosaicoRoutes);
 
 app.get("/api/health", async (req, res) => {
   try {
@@ -56,6 +61,9 @@ if (configKafka.ativo) {
   console.log("[KAFKA] consumidor desligado (defina KAFKA_ATIVO=true para ligar)");
 }
 
+// Apaga imagens (1 h) e acessos (7 dias) antigos: ao subir e a cada 5 minutos.
+const limpeza = iniciarLimpeza();
+
 // Encerra com calma (docker stop envia SIGTERM): sai do grupo do Kafka e fecha a API.
 async function encerrar() {
   try {
@@ -63,6 +71,7 @@ async function encerrar() {
   } catch (erro) {
     console.error("[KAFKA] erro ao desconectar:", erro.message);
   }
+  await limpeza.parar();
   servidor.close(() => process.exit(0));
 }
 process.on("SIGTERM", encerrar);

@@ -97,3 +97,30 @@ create table Veiculo_Convidado(
 		foreign key(f_CNPJ) references Empresa(CNPJ)
 			on delete cascade on update cascade
 );
+
+-- Registro de cada decisão de acesso do consumidor do I7 (uma linha por message_id; o INSERT
+-- IGNORE evita duplicata quando o Kafka reentrega). Retenção: 7 dias (ACESSO_RETENCAO_DIAS).
+-- Sem FK para Empresa, de propósito: o CNPJ vem do source_id da câmera e pode não existir no
+-- banco. A leitura precisa ser registrada mesmo assim; com FK o INSERT falharia e o Kafka
+-- reentregaria a mesma mensagem sem fim. Bancos que já existem: migracoes/001_acesso.sql.
+CREATE TABLE IF NOT EXISTS Acesso (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  message_id CHAR(36) NOT NULL,
+  placa VARCHAR(7) NOT NULL,
+  f_CNPJ VARCHAR(14) NULL,
+  lado VARCHAR(7) NULL,                -- 'entrada' | 'saida' (NULL: câmera desconhecida)
+  source_id VARCHAR(100) NULL,
+  resultado VARCHAR(20) NOT NULL,      -- 'liberado' | 'negado' | 'baixa_confianca'
+  motivo VARCHAR(40) NOT NULL,
+  confianca DECIMAL(5,4) NULL,
+  classe VARCHAR(20) NULL,             -- 'car' | 'motorcycle'
+  capturado_em DATETIME NOT NULL,      -- UTC (occurred_at do evento)
+  registrado_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  CONSTRAINT Pk_Acesso
+    PRIMARY KEY (id),
+  CONSTRAINT Uq_Acesso_message_id
+    UNIQUE (message_id),
+  INDEX Ix_Acesso_empresa_data (f_CNPJ, capturado_em),
+  INDEX Ix_Acesso_data (capturado_em)
+);

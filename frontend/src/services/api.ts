@@ -1,6 +1,7 @@
 import { armazenamento} from "./armazenamento";
 
-const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3000";
+// Exportado para montar URLs absolutas (ex.: imagens do relatório, que vêm com caminho relativo)
+export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:3000";
 
 let aoSessaoExpirar: (() => void) | null = null;
 export function registrarAoSessaoExpirar(fn: (() => void) | null) {

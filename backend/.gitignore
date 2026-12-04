@@ -1,2 +1,4 @@
 node_modules/
 .env
+# imagens das leituras (pasta padrão quando o backend roda fora do Docker)
+mosaicos/

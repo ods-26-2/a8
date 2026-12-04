@@ -7,6 +7,7 @@
 const { Kafka, logLevel } = require("kafkajs");
 const PlacaModel = require("../models/PlacaModel");
 const EmpresaModel = require("../models/EmpresaModel");
+const AcessoModel = require("../models/AcessoModel");
 const { processarMensagem } = require("./processarLeituraPlaca");
 const { abrirCancela, fecharCancela } = require("../cancela");
 const { criarAcionador } = require("../cancela/acionador");
@@ -38,10 +39,13 @@ function lerConfig(env = process.env) {
 
 /**
  * Inicia o consumidor. Devolve { parar } (desconecta do broker).
- * `deps` existe para teste: { KafkaClasse, modelo, acionador, nomeDaEmpresa, log }.
+ * `deps` existe para teste: { KafkaClasse, modelo, registro, acionador, nomeDaEmpresa, log }.
  */
 async function iniciarConsumidorPlacas(config = lerConfig(), deps = {}) {
   const { KafkaClasse = Kafka, modelo = PlacaModel, log = console } = deps;
+  // Grava cada decisão na tabela Acesso (relatório do app). Com um `modelo` falso (testes), o
+  // padrão é não gravar no banco real, a não ser que o teste passe também um `registro`.
+  const registro = "registro" in deps ? deps.registro : deps.modelo ? null : AcessoModel;
   // nome da empresa no log da cancela ("cancela de entrada da empresa <nome> foi aberta")
   const nomeDaEmpresa = deps.nomeDaEmpresa || ((cnpj) => EmpresaModel.findNomeByCnpj(cnpj));
   const acionador =
@@ -72,7 +76,7 @@ async function iniciarConsumidorPlacas(config = lerConfig(), deps = {}) {
     // Uma mensagem por vez, na ordem. Se este handler LANÇAR erro (ex.: banco fora do ar),
     // o offset não é confirmado e a mensagem é lida de novo depois: nenhuma leitura se perde.
     eachMessage: async ({ message }) => {
-      await processarMensagem(message.value, { modelo, config, acionador, log });
+      await processarMensagem(message.value, { modelo, config, acionador, registro, log });
     },
   });
 
