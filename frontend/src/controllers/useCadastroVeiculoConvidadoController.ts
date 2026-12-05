@@ -5,6 +5,7 @@ import {useSessao} from "@/contexts/SessaoContext";
 import { CadastroVeiculoConvidado } from "@/models/VeiculoConvidado";
 import { veiculoConvidadoService } from "@/services/veiculoConvidadoService";
 import { dataHoraParaApi } from "@/utils/dataHora";
+import { useVoltar } from "@/utils/navegacao";
 
 const FORM_INICIAL: CadastroVeiculoConvidado = {
   placa: "",
@@ -17,6 +18,7 @@ type Feedback = { tipo: "erro" | "sucesso"; texto: string } | null;
 
 export function useCadastroVeiculoConvidadoController() {
   const router = useRouter();
+  const voltar = useVoltar();
   const {usuario, empresaAtual} = useSessao();
   const emailTravado = empresaAtual?.funcao !== "empresa";
 
@@ -84,6 +86,6 @@ export function useCadastroVeiculoConvidadoController() {
     loading,
     feedback,
     emailTravado,
-    voltar: () => router.back(),
+    voltar,
   };
 }

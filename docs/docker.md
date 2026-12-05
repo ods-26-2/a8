@@ -18,6 +18,7 @@ Pontos importantes:
 
 - O `backend` só inicia depois que o `mysql` fica saudável (`healthcheck`).
 - Os dados do banco ficam no volume `mysql_data`, então sobrevivem a `docker compose down`.
+- As imagens (mosaicos) das leituras que o I7 envia ficam no volume `mosaicos`, montado em `/app/mosaicos` no backend. Cada uma fica 7 dias (`MOSAICO_RETENCAO_DIAS`), e o volume tem limite de 2 GB (`MOSAICOS_LIMITE_MB`): passando disso, as mais antigas saem primeiro. É a única pasta em que o backend grava.
 - Dentro da rede do Docker, os serviços se encontram pelo **nome do serviço**. Por isso o backend acessa o banco em `mysql`, e não em `localhost`.
 - O banco **não** é acessível de fora do Docker (porta não publicada). Veja a seção 5 se precisar de um cliente como Workbench.
 - O `backend` e o `frontend` rodam **sem root** (usuário `node` da imagem do Node): `docker exec a8-backend whoami` responde `node`.
@@ -73,6 +74,19 @@ JWT_EXPIRES_IN=7d
 | `DB_NAME` | tem que ser `a8` (nome criado pelo `docker-compose.yml`) |
 | `DB_USER` / `DB_PASSWORD` | `root` / `root`, a mesma senha definida em `MYSQL_ROOT_PASSWORD` |
 | `JWT_SECRET` | segredo para assinar os tokens; use um valor próprio |
+
+**Relatório de acessos** (opcionais; já estão no `.env.example`, detalhes em [`kafka.md`](kafka.md), seção 3):
+
+| Variável | Padrão | O que faz |
+|---|---|---|
+| `MOSAICO_TOKEN` | vazio | Token que o I7 envia em `Authorization: Bearer ...` no `POST /api/mosaicos/<message_id>`. Vazio desliga o recebimento de imagens (`503`). Gere com `openssl rand -hex 24` e passe o mesmo valor à equipe do I7 |
+| `MOSAICOS_DIR` | `/app/mosaicos` | Pasta das imagens (onde o volume `mosaicos` é montado) |
+| `MOSAICO_RETENCAO_DIAS` | `7` | Dias que cada imagem fica guardada. O Relatório lista só leituras com imagem, então a leitura sai da lista junto com ela |
+| `MOSAICOS_LIMITE_MB` | `2048` | Espaço máximo das imagens. Passando disso, a limpeza apaga as mais antigas até ficar abaixo de 90% |
+| `MOSAICO_TAMANHO_MAX_KB` | `2048` | Tamanho máximo de cada imagem recebida (acima: `413`) |
+| `ACESSO_RETENCAO_DIAS` | `30` | Dias que cada acesso fica na tabela `Acesso` (o período mais longo da tela Estatísticas) |
+
+`MOSAICO_RETENCAO_MIN` (minutos) não existe mais: se ainda estiver no `backend/.env`, o backend avisa no log ao subir e a ignora. Troque por `MOSAICO_RETENCAO_DIAS`.
 
 **3.2. Suba os containers:**
 
@@ -135,7 +149,12 @@ Mudar apenas o `backend/.env` não exige `--build`, mas exige recriar o containe
 
 **O `database.sql` só roda na criação.** Alterações nele não afetam um banco que já existe. Para aplicar uma mudança de estrutura, há duas saídas:
 
-- **Manter os dados:** rodar o script de migração correspondente (`migracao-*.sql`, na raiz), com o mesmo comando da seção 3.3.
+- **Manter os dados:** rodar o script de migração correspondente (`migracao-*.sql`, na raiz, e os de `migracoes/`, em ordem), com o mesmo comando da seção 3.3. Para as tabelas do relatório de acessos (`Acesso` na 001, `Mosaico` na 002), antes de subir o backend novo:
+  ```bash
+  docker exec -i a8-mysql mysql -uroot -proot < migracoes/001_acesso.sql
+  docker exec -i a8-mysql mysql -uroot -proot < migracoes/002_mosaico.sql
+  ```
+  No PowerShell: `Get-Content migracoes/001_acesso.sql | docker exec -i a8-mysql mysql -uroot -proot` (e o mesmo com `002_mosaico.sql`). Rodar de novo não faz mal (`CREATE TABLE IF NOT EXISTS`). Quem já tinha a 001 aplica só a 002.
 - **Recomeçar do zero (perde os dados de teste):**
   ```bash
   docker compose down -v
@@ -201,6 +220,13 @@ Isso também só vale para bancos criados do zero.
 | `[KAFKA] ... EHOSTUNREACH` ou timeout para `172.18.4.56` / `200.17.66.56` | `backend/.env` ainda com o broker da Jetson | trocar para `KAFKA_BROKER=34.66.235.91:9093` e `docker compose up -d --force-recreate backend` |
 | Algumas leituras não aparecem no log | outro backend (nuvem ou laboratório) ligado com o mesmo `KAFKA_GROUP_ID` divide as mensagens | usar outro grupo no `backend/.env` local (ex.: `A8-acesso-local`) |
 | `Falha no JWT: jwt expired` no log | o navegador usa um login antigo (ex.: depois de recriar o banco) | entrar de novo no app |
+| `[KAFKA]` ou `[LIMPEZA]` com `Table 'a8.Acesso' doesn't exist` | banco criado antes do relatório de acessos | aplicar `migracoes/001_acesso.sql` (seção 5) e `docker compose restart backend` |
+| `[LIMPEZA]` ou `Erro ao registrar mosaico` com `Table 'a8.Mosaico' doesn't exist` | banco criado antes da tabela das imagens; o Relatório fica vazio e o I7 recebe `500` | aplicar `migracoes/002_mosaico.sql` (seção 5) e `docker compose restart backend` |
+| Relatório vazio, mas as Estatísticas mostram leituras | o Relatório lista só leituras com imagem: o I7 não enviou as imagens (`MOSAICO_TOKEN` vazio ou diferente do dele) ou elas já saíram (7 dias, ou limite de 2 GB) | para conferir o envio, procure `POST /api/mosaicos` com `201` do lado do I7 |
+| Leituras de uma câmera não aparecem em lugar nenhum do app | câmera sem CNPJ no `source_id` (formato antigo `cam-entrada`): a leitura é gravada com `f_CNPJ` vazio | configurar `SOURCE_ID=<CNPJ>/cam-entrada` (ou `/cam-saida`) no I7 ([`kafka.md`](kafka.md), seção 3) |
+| Relatório mostra "imagem indisponível" | a imagem saiu entre carregar a lista e abrir a foto (limpeza), ou o link novo também falhou | recarregar a tela; a leitura some da lista se a imagem já foi apagada |
+| `[LIMPEZA] MOSAICO_RETENCAO_MIN não é mais usada` | `backend/.env` antigo | trocar por `MOSAICO_RETENCAO_DIAS` (seção 3.1) e recriar o backend |
+| `EACCES: permission denied` em `/app/mosaicos` | imagem do backend sem o `mkdir`/`chown` do `Dockerfile`, e o volume nasceu do root | `docker compose up -d --build backend`; se o volume já existia, apague-o antes (`docker compose down`, `docker volume rm <pasta>_mosaicos`, ex.: `a8_mosaicos`; as imagens são descartáveis) |
 
 ## 8. Referência rápida
 

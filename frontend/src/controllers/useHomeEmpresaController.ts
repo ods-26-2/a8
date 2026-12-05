@@ -33,6 +33,12 @@ export function useHomeEmpresaController() {
       case "administrador":
         router.push("/cadastro-administrador" as any);
         break;
+      case "relatorio":
+        router.push("/relatorio");
+        break;
+      case "estatisticas":
+        router.push("/estatisticas");
+        break;
       default:
         console.warn("Atalho sem rota configurada:", id);
     }

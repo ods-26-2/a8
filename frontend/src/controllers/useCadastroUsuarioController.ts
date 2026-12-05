@@ -1,8 +1,8 @@
 
 import { useState } from "react";
-import { useRouter } from "expo-router";
 import { armazenamento } from "@/services/armazenamento";
 import { cadastrarUsuario } from "@/services/usuarioService";
+import { useVoltar } from "@/utils/navegacao";
 
 type Campo =
   | "nome"
@@ -33,7 +33,7 @@ const formularioInicial: Formulario = {
 };
 
 export function useCadastroUsuarioController() {
-  const router = useRouter();
+  const voltar = useVoltar();
 
   const [form, setForm] = useState<Formulario>(formularioInicial);
   const [loading, setLoading] = useState(false);
@@ -148,10 +148,6 @@ export function useCadastroUsuarioController() {
     } finally {
       setLoading(false);
     }
-  }
-
-  function voltar() {
-    router.back();
   }
 
   return {

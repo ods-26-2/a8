@@ -1,7 +1,8 @@
 // Recebe o valor de uma mensagem do tópico ods.i7.plate_read, valida e confere a placa no banco.
 // Não conhece o Kafka (recebe só os bytes), então é testável sem broker.
-// Não grava nada: o resultado vai para o log. Por isso receber o mesmo evento duas vezes
-// não causa efeito duplicado (guia do Kafka, seção 4.4).
+// O resultado vai para o log e, se `registro` vier (o consumidor passa o AcessoModel), cada decisão
+// é gravada na tabela Acesso, uma linha por message_id: receber o mesmo evento duas vezes não
+// duplica o registro (INSERT IGNORE; guia do Kafka, seção 4.4).
 
 const { validarLeituraPlaca } = require("./validarLeituraPlaca");
 const { interpretarSourceId } = require("../cancela/camera");
@@ -63,15 +64,36 @@ async function decidir(leitura, modelo, config) {
   return { resultado: RESULTADO.NEGADO, motivo: "nao_cadastrado" };
 }
 
+// Linha da tabela Acesso para a leitura decidida.
+function dadosDoAcesso(leitura, decisao) {
+  const camera = interpretarSourceId(leitura.sourceId);
+  return {
+    messageId: leitura.messageId,
+    placa: leitura.placa,
+    // empresa do acesso: SÓ a da câmera. Sem CNPJ na câmera (formato antigo, câmera desconhecida
+    // ou sem source_id), null: a linha fica gravada (auditoria pelo banco), mas não aparece no
+    // relatório nem nas estatísticas de nenhuma empresa
+    cnpj: (camera && camera.cnpj) || null,
+    lado: camera ? camera.tipo : null, // null: câmera desconhecida
+    sourceId: leitura.sourceId,
+    resultado: decisao.resultado,
+    motivo: decisao.motivo,
+    confianca: leitura.confianca,
+    classe: leitura.classeVeiculo,
+    capturadoEm: leitura.capturadoEm, // ISO em UTC
+  };
+}
+
 /**
  * @param valor   bytes (Buffer) ou texto da mensagem
- * @param deps    { modelo, config: { topico, confiancaMinima, fusoHorario }, acionador?, log }
+ * @param deps    { modelo, config: { topico, confiancaMinima, fusoHorario }, acionador?, registro?, log }
  *                `acionador` (opcional): se vier, a leitura LIBERADA aciona a cancela.
+ *                `registro` (opcional): se vier, cada leitura decidida é gravada com registro.registrar().
  * @returns { estado: "processada" | "descartada", ... }
  * Mensagem inválida NÃO lança erro (é descartada e registrada no log).
  * Falha de banco LANÇA o erro: o Kafka não confirma a mensagem e ela é lida de novo.
  */
-async function processarMensagem(valor, { modelo, config, acionador = null, log = console }) {
+async function processarMensagem(valor, { modelo, config, acionador = null, registro = null, log = console }) {
   if (valor === null || valor === undefined) {
     log.warn("[KAFKA] mensagem descartada: sem conteúdo");
     return { estado: "descartada", motivo: "sem conteúdo" };
@@ -101,6 +123,13 @@ async function processarMensagem(valor, { modelo, config, acionador = null, log 
 
   // Só leitura liberada aciona a cancela. O acionador nunca lança erro.
   const cancela = decisao.resultado === RESULTADO.LIBERADO && acionador ? await acionador.acionar(leitura) : null;
+
+  // Grava a decisão para o relatório do app. Vem depois da cancela para não atrasá-la e para a
+  // saída (que não consulta o banco) continuar abrindo com o banco fora do ar. Falha do banco
+  // LANÇA o erro: o Kafka reentrega a mensagem e o INSERT IGNORE pelo message_id evita duplicata.
+  if (registro) {
+    await registro.registrar(dadosDoAcesso(leitura, decisao));
+  }
 
   return { estado: "processada", leitura, ...decisao, cancela };
 }

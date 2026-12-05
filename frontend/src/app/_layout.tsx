@@ -27,6 +27,8 @@ function Rotas() {
         <Stack.Screen name="veiculos-vinculados" />
         <Stack.Screen name="cadastro-veiculo" />
         <Stack.Screen name="cadastro-administrador" />
+        <Stack.Screen name="relatorio" />
+        <Stack.Screen name="estatisticas" />
       </Stack.Protected>
       <Stack.Protected guard={logado || naEmpresa}>
         <Stack.Screen name="perfil" />

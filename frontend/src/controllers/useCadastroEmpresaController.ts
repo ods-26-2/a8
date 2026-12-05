@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import { useState } from "react";
 import { CadastroEmpresa } from "@/models/Empresa";
 import { empresaService } from "@/services/empresaService";
+import { useVoltar } from "@/utils/navegacao";
 
 const FORM_INICIAL: CadastroEmpresa = {
   nome: "",
@@ -17,6 +18,7 @@ type Feedback = { tipo: "erro" | "sucesso"; texto: string } | null;
 
 export function useCadastroEmpresaController() {
   const router = useRouter();
+  const voltar = useVoltar();
   const [form, setForm] = useState<CadastroEmpresa>(FORM_INICIAL);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>(null);
@@ -60,6 +62,6 @@ export function useCadastroEmpresaController() {
     loading,
     feedback,
     podeVoltar: router.canGoBack(),
-    voltar: () => router.back(),
+    voltar,
   };
 }
