@@ -36,6 +36,9 @@ export function useHomeEmpresaController() {
       case "relatorio":
         router.push("/relatorio");
         break;
+      case "estatisticas":
+        router.push("/estatisticas");
+        break;
       default:
         console.warn("Atalho sem rota configurada:", id);
     }

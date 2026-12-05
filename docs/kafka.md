@@ -66,7 +66,7 @@ Para conferir o endereço que o container recebeu: `docker exec a8-backend print
 
 Para acompanhar as leituras em tempo real: `docker logs -f --tail 20 a8-backend` (Ctrl+C só fecha a visualização; o consumidor continua).
 
-Bancos criados antes do registro de acessos precisam da migração `migracoes/001_acesso.sql` (seção 3) **antes** de subir o backend novo.
+Bancos criados antes do registro de acessos precisam das migrações `migracoes/001_acesso.sql` e `migracoes/002_mosaico.sql` (seção 3) **antes** de subir o backend novo.
 
 **1.4. Só para testes no Kafka local da Jetson: a ponte (`docker-compose.ponte.yml`).** Na homologação o A8 usa o Kafka da nuvem e nada desta seção é necessário. O broker da Jetson anuncia o endereço `localhost:9092` (configuração `advertised.listeners`). O cliente conecta no `KAFKA_BROKER`, recebe esse endereço e passa a usá-lo; dentro do container, `localhost` é o próprio backend, e o log mostra `Connection error ... broker: "localhost:9092" ... ECONNREFUSED`. Enquanto o broker não for corrigido, a ponte resolve: um container `socat` que divide a rede do backend, responde em `localhost:9092` e repassa para a Jetson.
 
@@ -107,7 +107,7 @@ Quando o resultado é `liberado`, o consumidor também **aciona a cancela** da c
 
 ## 3. Registro de acessos
 
-Cada leitura decidida (liberada, negada ou de baixa confiança) vira uma linha na tabela `Acesso`, que alimenta a tela **Relatório** do app (só o login da empresa e os adms a veem). Mensagens descartadas na validação não são gravadas.
+Cada leitura decidida (liberada, negada ou de baixa confiança) vira uma linha na tabela `Acesso`, que alimenta as telas **Relatório** e **Estatísticas** do app (só o login da empresa e os adms as veem). Mensagens descartadas na validação não são gravadas.
 
 | Coluna | O que guarda |
 |---|---|
@@ -117,12 +117,15 @@ Cada leitura decidida (liberada, negada ou de baixa confiança) vira uma linha n
 | `resultado`, `motivo` | a decisão (tabela da seção 2) |
 | `capturado_em` | hora da leitura (`occurred_at`), em UTC |
 
-- **Empresa no formato antigo:** com câmera sem CNPJ (`cam-entrada`, ou nome desconhecido), o `f_CNPJ` é o da empresa onde a placa foi achada (vinculada ou convidada; se estiver em mais de uma, vale a primeira encontrada). Se a placa não foi achada, se a câmera é a de saída antiga (`cam-saida`) ou se a confiança é baixa, o `f_CNPJ` fica vazio e a linha não aparece no relatório de nenhuma empresa.
+- **Empresa = CNPJ da câmera:** o `f_CNPJ` é sempre o do `source_id` (`<CNPJ>/cam-entrada`). Com câmera sem CNPJ (formato antigo `cam-entrada`/`cam-saida`, ou nome desconhecido), o `f_CNPJ` fica vazio: a leitura é decidida como antes e gravada (dá para auditar pelo banco), mas não aparece no relatório nem nas estatísticas de nenhuma empresa.
 - **Sem FK para `Empresa`:** o CNPJ vem da câmera e pode não existir no banco; a leitura é gravada mesmo assim.
 - **Falha do banco:** a gravação acontece logo depois da cancela. Se falhar, o erro é lançado e o Kafka reentrega a mensagem, como nas consultas.
-- **Retenção:** 7 dias (`ACESSO_RETENCAO_DIAS`). O backend apaga as linhas mais velhas ao subir e a cada 5 minutos (`[LIMPEZA] N imagens e M acessos apagados` no log).
-- **Imagens:** o I7 envia o mosaico JPEG de cada leitura publicada para `POST /api/mosaicos/<message_id>`, com `Authorization: Bearer <MOSAICO_TOKEN>` e `Content-Type: image/jpeg`. Respostas: `201` gravada; `400` id que não é UUID ou corpo vazio; `401` token errado; `413` acima de `MOSAICO_TAMANHO_MAX_KB`; `415` não é JPEG; `503` recebimento desligado (`MOSAICO_TOKEN` vazio). A imagem pode chegar antes ou depois da mensagem do Kafka e fica guardada 1 hora (`MOSAICO_RETENCAO_MIN`); depois o app mostra "imagem expirada". O app abre a imagem por um link assinado que vale 10 minutos. Variáveis e volume em [`docker.md`](docker.md).
-- **Bancos que já existem:** aplique `migracoes/001_acesso.sql` antes de subir o backend novo. Sem a tabela, a gravação falha e o consumidor fica tentando a mesma mensagem.
+- **Retenção:** 30 dias (`ACESSO_RETENCAO_DIAS`), o período mais longo da tela Estatísticas. O backend apaga as linhas mais velhas ao subir e a cada 5 minutos (`[LIMPEZA] N imagens e M acessos apagados` no log).
+- **Imagens:** o I7 envia o mosaico JPEG de cada leitura publicada para `POST /api/mosaicos/<message_id>`, com `Authorization: Bearer <MOSAICO_TOKEN>` e `Content-Type: image/jpeg`. Respostas: `201` gravada; `400` id que não é UUID ou corpo vazio; `401` token errado; `413` acima de `MOSAICO_TAMANHO_MAX_KB`; `415` não é JPEG; `500` não conseguiu registrar (o arquivo não fica; o I7 pode reenviar); `503` recebimento desligado (`MOSAICO_TOKEN` vazio). Cada imagem vira o arquivo `<message_id>.jpg` mais uma linha na tabela `Mosaico`, e pode chegar antes ou depois da mensagem do Kafka.
+- **O Relatório lista só leituras com imagem:** a imagem e a leitura saem da lista juntas, então o app nunca mostra uma leitura sem foto. Os totais ficam na tela **Estatísticas** (`GET /api/acessos/estatisticas?periodo=hoje|7d|30d`), que conta todas as leituras da empresa, com ou sem imagem, e traz a série do gráfico por hora (hoje) ou por dia (7 e 30 dias) no fuso `FUSO_HORARIO`.
+- **Quanto tempo as imagens ficam:** 7 dias (`MOSAICO_RETENCAO_DIAS`), com limite de 2 GB para todas juntas (`MOSAICOS_LIMITE_MB`): passando disso, a limpeza apaga as mais antigas até ficar abaixo de 90% do limite (`[LIMPEZA] limite de MOSAICOS_LIMITE_MB (...) atingido: K imagens mais antigas apagadas` no log). Também saem as imagens de leituras sem CNPJ, as que ficaram 24 horas sem a mensagem do Kafka e, uma vez por hora, os arquivos da pasta que não estão na tabela (sobras de gravações interrompidas).
+- **Link da imagem:** o app abre a imagem por um link assinado que vale 60 minutos. Se a imagem não carregar (link vencido com a tela aberta), o app pede um link novo uma vez (`GET /api/acessos/<message_id>/imagem`); se ainda assim não carregar, mostra "imagem indisponível". Variáveis e volume em [`docker.md`](docker.md).
+- **Bancos que já existem:** aplique `migracoes/001_acesso.sql` e `migracoes/002_mosaico.sql`, nessa ordem, antes de subir o backend novo. Sem a tabela `Acesso`, a gravação falha e o consumidor fica tentando a mesma mensagem; sem a `Mosaico`, o recebimento de imagens responde `500` e o relatório fica vazio.
 
 ## 4. Como o consumidor se comporta
 
@@ -147,7 +150,7 @@ Evite deixar um consumidor de teste rodando em segundo plano: o broker é compar
 
 ## 6. Limitações e próximos passos
 
-- **Câmeras no formato antigo** (`cam-entrada` sem CNPJ) continuam procurando em qualquer empresa, por compatibilidade, para não gerar erros na semana de testes de homologação (a build `inf_a8` da Jetson publica `cam-entrada`). Quando todas as câmeras usarem `<CNPJ>/cam-...`, o formato antigo pode ser retirado (`backend/src/cancela/camera.js`).
+- **Câmeras no formato antigo** (`cam-entrada` sem CNPJ) continuam procurando em qualquer empresa (mas as leituras delas ficam fora do relatório e das estatísticas, seção 3), por compatibilidade, para não gerar erros na semana de testes de homologação (a build `inf_a8` da Jetson publica `cam-entrada`). Quando todas as câmeras usarem `<CNPJ>/cam-...`, o formato antigo pode ser retirado (`backend/src/cancela/camera.js`).
 - **Ponte para o broker da Jetson** (seção 1.4): só para testes no Kafka local da Jetson, enquanto ela anunciar `localhost:9092`. Com o Kafka da nuvem não é usada.
-- **A cancela é simulada** (só escreve no log), por decisão de escopo da equipe (ver [`cancela.md`](cancela.md) e o `MUDANCAS_VER5.md` do repositório do I7). O histórico de leituras é curto de propósito: 7 dias de acessos e 1 hora de imagens (seção 3).
+- **A cancela é simulada** (só escreve no log), por decisão de escopo da equipe (ver [`cancela.md`](cancela.md) e o `MUDANCAS_VER5.md` do repositório do I7). O histórico de leituras é curto de propósito: 30 dias de acessos e 7 dias de imagens, com limite de 2 GB (seção 3).
 - O tópico `ods.i7.plate_read` segue o padrão das outras squads (`ods.<componente>.<evento>`); o guia do Kafka sugere `ods.veiculo.placa_lida` para o I7. Se a TRA-1 decidir mudar, basta trocar `KAFKA_TOPICO`.

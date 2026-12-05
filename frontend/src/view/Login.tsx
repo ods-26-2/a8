@@ -13,8 +13,10 @@ import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { useLoginController } from "../controllers/useLoginController";
+import { useVoltar } from "../utils/navegacao";
 
 export default function LoginView() {
+  const voltar = useVoltar();
   const {
     email,
     setEmail,
@@ -39,7 +41,7 @@ export default function LoginView() {
         <View style={styles.header}>
           <TouchableOpacity
             style={styles.backButton}
-            onPress={() => router.back()}
+            onPress={voltar}
           >
             <Ionicons
               name="chevron-back"

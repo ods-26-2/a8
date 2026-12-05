@@ -5,7 +5,7 @@ import { FuncaoEmpresa } from "./EmpresaVinculada";
 
 export type Icone = ComponentProps<typeof SymbolView>["name"];
 
-export type IdAtalho = "administrador" | "usuario" | "convidado" | "veiculos" | "relatorio";
+export type IdAtalho = "administrador" | "usuario" | "convidado" | "veiculos" | "relatorio" | "estatisticas";
 export type IdAba = "home" | "veiculos" | "perfil";
 
 export interface Atalho {
@@ -45,14 +45,19 @@ export const ATALHOS: Atalho[] = [
   {
     id: "relatorio",
     titulo: "Relatório",
+    icone: { ios: "list.bullet.rectangle", android: "list_alt", web: "list_alt" },
+  },
+  {
+    id: "estatisticas",
+    titulo: "Estatísticas",
     icone: { ios: "chart.bar", android: "bar_chart", web: "bar_chart" },
   },
 ];
 
-// O relatório de acessos é só da empresa e dos adms (o comum não vê)
+// O relatório de acessos e as estatísticas são só da empresa e dos adms (o comum não vê)
 export const ATALHOS_POR_FUNCAO: Record<FuncaoEmpresa, IdAtalho[]> = {
-  empresa: ["administrador", "usuario", "convidado", "veiculos", "relatorio"],
-  adm: ["usuario", "convidado", "veiculos", "relatorio"],
+  empresa: ["administrador", "usuario", "convidado", "veiculos", "relatorio", "estatisticas"],
+  adm: ["usuario", "convidado", "veiculos", "relatorio", "estatisticas"],
   comum: ["convidado"],
 };
 

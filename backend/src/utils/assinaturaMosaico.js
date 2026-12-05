@@ -1,11 +1,12 @@
 // Link assinado para as imagens (mosaicos) do relatório de acessos.
 // A tag de imagem do navegador (e o <Image> do app) não envia o cabeçalho Authorization, então a
 // rota GET /api/mosaicos/:id não pede login: ela confere uma assinatura HMAC-SHA256 do id e do
-// instante de expiração, feita com o JWT_SECRET. Só quem recebeu o link pela rota autenticada
-// (GET /api/acessos) consegue abrir a imagem, e só durante alguns minutos.
+// instante de expiração, feita com o JWT_SECRET. Só quem recebeu o link por uma rota autenticada
+// (GET /api/acessos ou GET /api/acessos/:messageId/imagem) consegue abrir a imagem, e só por
+// 60 minutos. Se o link vencer com a tela aberta, o app pede um novo e tenta de novo.
 const crypto = require("node:crypto");
 
-const VALIDADE_SEGUNDOS = 600;
+const VALIDADE_SEGUNDOS = 3600;
 
 function assinar(id, exp, segredo) {
   return crypto.createHmac("sha256", segredo).update(`${id}.${exp}`).digest("base64url");

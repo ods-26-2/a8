@@ -41,10 +41,6 @@ function paraHorarioLocal(isoUtc, fuso) {
  *   6. caso contrário                        -> negado (nao_cadastrado)
  * "Da empresa" = do CNPJ da câmera. Sem CNPJ (formato antigo, câmera desconhecida ou sem
  * source_id), as consultas valem para QUALQUER empresa, como antes (compatibilidade).
- *
- * Além de { resultado, motivo }, devolve `cnpjDaPlaca` quando uma consulta achou a placa: o CNPJ
- * que o PlacaModel devolve (ou null, se o modelo devolver só true/false). Serve para o registro
- * do acesso saber a empresa quando a câmera não traz CNPJ; não muda a decisão.
  */
 async function decidir(leitura, modelo, config) {
   if (leitura.confianca < config.confiancaMinima) {
@@ -55,36 +51,29 @@ async function decidir(leitura, modelo, config) {
     return { resultado: RESULTADO.LIBERADO, motivo: "saida" };
   }
   const cnpj = camera ? camera.cnpj : null;
-  const vinculada = await modelo.placaVinculadaAEmpresa(leitura.placa, cnpj);
-  if (vinculada) {
-    return { resultado: RESULTADO.LIBERADO, motivo: "veiculo_vinculado", cnpjDaPlaca: cnpjAchado(vinculada) };
+  if (await modelo.placaVinculadaAEmpresa(leitura.placa, cnpj)) {
+    return { resultado: RESULTADO.LIBERADO, motivo: "veiculo_vinculado" };
   }
   const local = paraHorarioLocal(leitura.capturadoEm, config.fusoHorario);
-  const noPeriodo = await modelo.convidadoNoPeriodo(leitura.placa, local, cnpj);
-  if (noPeriodo) {
-    return { resultado: RESULTADO.LIBERADO, motivo: "convidado_no_periodo", cnpjDaPlaca: cnpjAchado(noPeriodo) };
+  if (await modelo.convidadoNoPeriodo(leitura.placa, local, cnpj)) {
+    return { resultado: RESULTADO.LIBERADO, motivo: "convidado_no_periodo" };
   }
-  const convidado = await modelo.convidadoCadastrado(leitura.placa, cnpj);
-  if (convidado) {
-    return { resultado: RESULTADO.NEGADO, motivo: "convidado_fora_do_periodo", cnpjDaPlaca: cnpjAchado(convidado) };
+  if (await modelo.convidadoCadastrado(leitura.placa, cnpj)) {
+    return { resultado: RESULTADO.NEGADO, motivo: "convidado_fora_do_periodo" };
   }
   return { resultado: RESULTADO.NEGADO, motivo: "nao_cadastrado" };
 }
 
-// O PlacaModel devolve o CNPJ onde achou a placa; modelos que devolvem true/false não dizem qual.
-function cnpjAchado(achado) {
-  return typeof achado === "string" ? achado : null;
-}
-
 // Linha da tabela Acesso para a leitura decidida.
-function dadosDoAcesso(leitura, decisao, cnpjDaPlaca) {
+function dadosDoAcesso(leitura, decisao) {
   const camera = interpretarSourceId(leitura.sourceId);
   return {
     messageId: leitura.messageId,
     placa: leitura.placa,
-    // empresa do acesso: a da câmera; sem CNPJ na câmera (formato antigo), a empresa onde a placa
-    // foi achada; se nenhuma, null (a linha fica gravada, mas nenhuma empresa a vê no relatório)
-    cnpj: (camera && camera.cnpj) || cnpjDaPlaca || null,
+    // empresa do acesso: SÓ a da câmera. Sem CNPJ na câmera (formato antigo, câmera desconhecida
+    // ou sem source_id), null: a linha fica gravada (auditoria pelo banco), mas não aparece no
+    // relatório nem nas estatísticas de nenhuma empresa
+    cnpj: (camera && camera.cnpj) || null,
     lado: camera ? camera.tipo : null, // null: câmera desconhecida
     sourceId: leitura.sourceId,
     resultado: decisao.resultado,
@@ -125,7 +114,7 @@ async function processarMensagem(valor, { modelo, config, acionador = null, regi
   }
 
   const leitura = validacao.leitura;
-  const { cnpjDaPlaca = null, ...decisao } = await decidir(leitura, modelo, config);
+  const decisao = await decidir(leitura, modelo, config);
 
   log.log(
     `[KAFKA] ${leitura.placa} (${leitura.classeVeiculo}, confiança ${leitura.confianca}) ` +
@@ -139,7 +128,7 @@ async function processarMensagem(valor, { modelo, config, acionador = null, regi
   // saída (que não consulta o banco) continuar abrindo com o banco fora do ar. Falha do banco
   // LANÇA o erro: o Kafka reentrega a mensagem e o INSERT IGNORE pelo message_id evita duplicata.
   if (registro) {
-    await registro.registrar(dadosDoAcesso(leitura, decisao, cnpjDaPlaca));
+    await registro.registrar(dadosDoAcesso(leitura, decisao));
   }
 
   return { estado: "processada", leitura, ...decisao, cancela };

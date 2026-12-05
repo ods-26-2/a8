@@ -99,7 +99,7 @@ create table Veiculo_Convidado(
 );
 
 -- Registro de cada decisão de acesso do consumidor do I7 (uma linha por message_id; o INSERT
--- IGNORE evita duplicata quando o Kafka reentrega). Retenção: 7 dias (ACESSO_RETENCAO_DIAS).
+-- IGNORE evita duplicata quando o Kafka reentrega). Retenção: 30 dias (ACESSO_RETENCAO_DIAS).
 -- Sem FK para Empresa, de propósito: o CNPJ vem do source_id da câmera e pode não existir no
 -- banco. A leitura precisa ser registrada mesmo assim; com FK o INSERT falharia e o Kafka
 -- reentregaria a mesma mensagem sem fim. Bancos que já existem: migracoes/001_acesso.sql.
@@ -123,4 +123,20 @@ CREATE TABLE IF NOT EXISTS Acesso (
     UNIQUE (message_id),
   INDEX Ix_Acesso_empresa_data (f_CNPJ, capturado_em),
   INDEX Ix_Acesso_data (capturado_em)
+);
+
+-- Imagens (mosaicos JPEG) que o I7 enviou e que estão guardadas em MOSAICOS_DIR como
+-- <message_id>.jpg, uma linha por arquivo. O relatório lista só as leituras que têm linha aqui, e
+-- a limpeza apaga a linha e o arquivo juntos (7 dias, MOSAICO_RETENCAO_DIAS; limite de espaço,
+-- MOSAICOS_LIMITE_MB). Sem FK para Acesso, de propósito: a imagem chega por HTTP e pode chegar
+-- ANTES da mensagem do Kafka; com FK o INSERT falharia e a imagem seria perdida. Imagem que nunca
+-- ganhar um Acesso sai na limpeza depois de 24 horas. Bancos que já existem: migracoes/002_mosaico.sql.
+CREATE TABLE IF NOT EXISTS Mosaico (
+  message_id CHAR(36) NOT NULL,        -- mesmo id do Acesso (e do evento do I7), em minúsculas
+  bytes INT UNSIGNED NOT NULL,         -- tamanho do arquivo, para o limite de espaço
+  recebido_em DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, -- UTC (o backend grava o valor)
+
+  CONSTRAINT Pk_Mosaico
+    PRIMARY KEY (message_id),
+  INDEX Ix_Mosaico_recebido (recebido_em)
 );

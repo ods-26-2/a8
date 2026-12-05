@@ -2,11 +2,13 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useSessao } from "@/contexts/SessaoContext";
-import { Acesso, EstatisticasAcessos, Periodo, formatarHora, ladoLegivel } from "@/models/Relatorio";
+import { Acesso, Periodo, formatarHora, ladoLegivel } from "@/models/Relatorio";
 import { relatorioService } from "@/services/relatorioService";
+import { useVoltar } from "@/utils/navegacao";
 
 export function useRelatorioController() {
   const router = useRouter();
+  const voltar = useVoltar();
   const { empresaAtual } = useSessao();
   const nomeEmpresa = empresaAtual?.nome ?? "";
 
@@ -21,15 +23,17 @@ export function useRelatorioController() {
   const [busca, setBusca] = useState("");
   const [termo, setTermo] = useState(""); // busca com atraso, para não chamar a API a cada tecla
   const [acessos, setAcessos] = useState<Acesso[]>([]);
-  const [estatisticas, setEstatisticas] = useState<EstatisticasAcessos | null>(null);
   const [pagina, setPagina] = useState(1);
   const [temMais, setTemMais] = useState(false);
   const [carregando, setCarregando] = useState(true);
   const [carregandoMais, setCarregandoMais] = useState(false);
   const [erro, setErro] = useState("");
   const [selecionado, setSelecionado] = useState<Acesso | null>(null);
-  // imagens que falharam ao carregar (link expirado ou imagem já apagada): mostram "imagem expirada"
-  const [imagensComErro, setImagensComErro] = useState<Record<string, true>>({});
+  // leituras cuja imagem não carregou nem com um link novo: mostram "imagem indisponível"
+  const [indisponiveis, setIndisponiveis] = useState<Record<string, true>>({});
+  // link novo já pedido, no máximo um por leitura: messageId -> link recebido ("" se o pedido falhou)
+  const linksNovos = useRef(new Map<string, string>());
+  const pedindoLink = useRef(new Set<string>()); // pedidos a caminho
 
   // cada recarga ganha um número; respostas de recargas antigas são ignoradas
   const geracao = useRef(0);
@@ -45,16 +49,15 @@ export function useRelatorioController() {
     try {
       setCarregando(true);
       setErro("");
-      const [lista, numeros] = await Promise.all([
-        relatorioService.listar(periodo, 1, termo || undefined),
-        relatorioService.estatisticas(periodo),
-      ]);
+      const lista = await relatorioService.listar(periodo, 1, termo || undefined);
       if (minha !== geracao.current) return;
       setAcessos(lista.acessos);
       setPagina(1);
       setTemMais(lista.temMais);
-      setEstatisticas(numeros);
-      setImagensComErro({}); // links novos, assinados agora
+      // links novos, assinados agora: cada leitura volta a poder pedir um link, se precisar
+      setIndisponiveis({});
+      linksNovos.current.clear();
+      pedindoLink.current.clear();
     } catch (error) {
       if (minha !== geracao.current) return;
       setErro(error instanceof Error ? error.message : "Não foi possível carregar o relatório.");
@@ -93,23 +96,51 @@ export function useRelatorioController() {
   }
 
   function imagemDe(acesso: Acesso): string | null {
-    if (!acesso.imagemUrl || imagensComErro[acesso.messageId]) return null;
+    if (indisponiveis[acesso.messageId]) return null;
     return relatorioService.urlDaImagem(acesso.imagemUrl);
   }
 
-  const cartoes = [
-    { id: "total", titulo: "Total", valor: estatisticas?.total ?? 0 },
-    { id: "liberados", titulo: "Liberados", valor: estatisticas?.liberados ?? 0 },
-    {
-      id: "negados",
-      titulo: "Negados",
-      valor: estatisticas?.negados ?? 0,
-      // leituras incertas também não liberam, mas não são "negadas": aparecem à parte
-      detalhe: estatisticas?.baixaConfianca ? `+ ${estatisticas.baixaConfianca} leitura(s) incerta(s)` : undefined,
-    },
-    { id: "entradas", titulo: "Entradas", valor: estatisticas?.entradas ?? 0 },
-    { id: "saidas", titulo: "Saídas", valor: estatisticas?.saidas ?? 0 },
-  ];
+  function marcarIndisponivel(messageId: string) {
+    setIndisponiveis((atual) => ({ ...atual, [messageId]: true }));
+  }
+
+  // põe o link novo na lista e no modal: as imagens recarregam com ele
+  function trocarLink(messageId: string, imagemUrl: string) {
+    const trocar = (a: Acesso) => (a.messageId === messageId ? { ...a, imagemUrl } : a);
+    setAcessos((atual) => atual.map(trocar));
+    setSelecionado((atual) => (atual ? trocar(atual) : atual));
+  }
+
+  // A imagem (miniatura ou a do modal) não carregou: o link pode ter vencido (vale 60 minutos)
+  // com a tela aberta. Pede um link novo, no máximo uma vez por leitura, e tenta de novo; se
+  // ainda assim não carregar, mostra "imagem indisponível".
+  async function aoFalharImagem(acesso: Acesso) {
+    const id = acesso.messageId;
+    if (pedindoLink.current.has(id)) return; // a miniatura e o modal podem falhar juntos
+    const novo = linksNovos.current.get(id);
+    if (novo !== undefined) {
+      // falhou com o link novo (ou o pedido falhou). Erro atrasado do link antigo é ignorado.
+      if (novo === "" || acesso.imagemUrl === novo) marcarIndisponivel(id);
+      return;
+    }
+
+    const minha = geracao.current;
+    pedindoLink.current.add(id);
+    try {
+      const { imagemUrl } = await relatorioService.linkDaImagem(id);
+      if (minha !== geracao.current) return;
+      linksNovos.current.set(id, imagemUrl);
+      trocarLink(id, imagemUrl);
+    } catch {
+      // 404: a imagem saiu (limpeza) depois que a lista foi carregada
+      if (minha !== geracao.current) return;
+      linksNovos.current.set(id, "");
+      marcarIndisponivel(id);
+    } finally {
+      // numa recarga no meio do caminho, a lista nova já limpou os pedidos (e pode ter o seu)
+      if (minha === geracao.current) pedindoLink.current.delete(id);
+    }
+  }
 
   return {
     nomeEmpresa,
@@ -117,7 +148,6 @@ export function useRelatorioController() {
     setPeriodo,
     busca,
     setBusca: (v: string) => setBusca(v.replace(/[^A-Za-z0-9]/g, "").toUpperCase()),
-    cartoes,
     acessos,
     temMais,
     carregando,
@@ -126,11 +156,11 @@ export function useRelatorioController() {
     recarregar: carregar,
     carregarMais,
     imagemDe,
-    marcarImagemComErro: (id: string) => setImagensComErro((atual) => ({ ...atual, [id]: true })),
+    aoFalharImagem,
     selecionado,
     abrir: setSelecionado,
     fechar: () => setSelecionado(null),
     legenda: (a: Acesso) => `${ladoLegivel(a.lado)} · ${nomeEmpresa} · ${a.placa} · ${formatarHora(a.capturadoEm)}`,
-    voltar: () => router.back(),
+    voltar,
   };
 }

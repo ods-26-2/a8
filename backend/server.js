@@ -61,7 +61,8 @@ if (configKafka.ativo) {
   console.log("[KAFKA] consumidor desligado (defina KAFKA_ATIVO=true para ligar)");
 }
 
-// Apaga imagens (1 h) e acessos (7 dias) antigos: ao subir e a cada 5 minutos.
+// Apaga imagens (7 dias, ou as mais antigas se passar de 2 GB) e acessos (30 dias) antigos: ao
+// subir e a cada 5 minutos (src/acessos/limpeza.js).
 const limpeza = iniciarLimpeza();
 
 // Encerra com calma (docker stop envia SIGTERM): sai do grupo do Kafka e fecha a API.

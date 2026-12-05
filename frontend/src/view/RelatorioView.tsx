@@ -30,8 +30,8 @@ export default function RelatorioView() {
   });
 
   const {
-    nomeEmpresa, periodo, setPeriodo, busca, setBusca, cartoes, acessos, temMais, carregando, carregandoMais,
-    erro, recarregar, carregarMais, imagemDe, marcarImagemComErro, selecionado, abrir, fechar, legenda, voltar,
+    nomeEmpresa, periodo, setPeriodo, busca, setBusca, acessos, temMais, carregando, carregandoMais,
+    erro, recarregar, carregarMais, imagemDe, aoFalharImagem, selecionado, abrir, fechar, legenda, voltar,
   } = useRelatorioController();
 
   if (!fontsLoaded) return null;
@@ -66,16 +66,6 @@ export default function RelatorioView() {
           })}
         </View>
 
-        <View style={s.grade}>
-          {cartoes.map((c) => (
-            <View key={c.id} style={s.cartao}>
-              <Text style={s.cartaoValor}>{c.valor}</Text>
-              <Text style={s.cartaoTitulo}>{c.titulo}</Text>
-              {!!c.detalhe && <Text style={s.cartaoDetalhe}>{c.detalhe}</Text>}
-            </View>
-          ))}
-        </View>
-
         <CampoTexto
           label="Buscar por placa"
           icone={{ ios: "magnifyingglass", android: "search", web: "search" }}
@@ -106,7 +96,7 @@ export default function RelatorioView() {
               key={a.messageId}
               acesso={a}
               imagem={imagemDe(a)}
-              onErroImagem={() => marcarImagemComErro(a.messageId)}
+              onErroImagem={() => aoFalharImagem(a)}
               onPress={() => abrir(a)}
             />
           ))}
@@ -127,11 +117,11 @@ export default function RelatorioView() {
                 source={{ uri: imagemSelecionada }}
                 style={s.imagemGrande}
                 resizeMode="contain"
-                onError={() => selecionado && marcarImagemComErro(selecionado.messageId)}
+                onError={() => selecionado && aoFalharImagem(selecionado)}
               />
             ) : (
               <View style={[s.imagemGrande, s.semImagem]}>
-                <Text style={s.semImagemTxt}>imagem expirada</Text>
+                <Text style={s.semImagemTxt}>imagem indisponível</Text>
               </View>
             )}
             {!!selecionado && <Text style={s.legenda}>{legenda(selecionado)}</Text>}
@@ -163,7 +153,7 @@ function ItemAcesso({ acesso, imagem, onErroImagem, onPress }: ItemProps) {
         <Image source={{ uri: imagem }} style={s.miniatura} resizeMode="cover" onError={onErroImagem} />
       ) : (
         <View style={[s.miniatura, s.semImagem]}>
-          <Text style={s.semImagemMini}>imagem expirada</Text>
+          <Text style={s.semImagemMini}>imagem indisponível</Text>
         </View>
       )}
 
@@ -199,12 +189,6 @@ const s = StyleSheet.create({
   periodoAtivo: { backgroundColor: Cores.botao, borderColor: Cores.botao },
   periodoTxt: { color: Cores.texto, fontSize: 14, fontFamily: "Poppins_600SemiBold" },
   periodoTxtAtivo: { color: Cores.botaoTexto },
-
-  grade: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 16, marginBottom: 24 },
-  cartao: { width: "48%", backgroundColor: Cores.cartao, borderRadius: 20, padding: 14 },
-  cartaoValor: { color: Cores.botaoTexto, fontSize: 28, fontFamily: "Poppins_700Bold" },
-  cartaoTitulo: { color: Cores.botaoTexto, fontSize: 13, fontFamily: "Poppins_600SemiBold" },
-  cartaoDetalhe: { color: Cores.botaoTexto, fontSize: 11, marginTop: 2, opacity: 0.8 },
 
   espaco: { marginTop: 24 },
   erro: { color: Cores.erro, textAlign: "center", marginTop: 16 },

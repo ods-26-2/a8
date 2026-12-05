@@ -2,11 +2,13 @@ const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
+const MosaicoModel = require("../models/MosaicoModel");
 const { lerConfigAcessos } = require("../config/acessos");
 const { conferirAssinatura, segredosIguais } = require("../utils/assinaturaMosaico");
 
 // Imagens (mosaicos JPEG) das leituras publicadas pelo I7, guardadas em MOSAICOS_DIR como
-// <message_id>.jpg por MOSAICO_RETENCAO_MIN minutos (a limpeza apaga as mais velhas).
+// <message_id>.jpg e registradas na tabela Mosaico. Ficam MOSAICO_RETENCAO_DIAS dias, e as mais
+// antigas saem antes se a soma passar de MOSAICOS_LIMITE_MB (src/acessos/limpeza.js).
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INICIO_DO_JPEG = Buffer.from([0xff, 0xd8, 0xff]);
@@ -64,6 +66,7 @@ function erroAoLerCorpo(erro, req, res, next) {
 }
 
 // Grava de forma atômica: escreve um .tmp e renomeia. Quem lê nunca vê um JPEG pela metade.
+// Depois registra a imagem na tabela Mosaico: é a linha que faz a leitura aparecer no relatório.
 // Não exige que o Acesso já exista: a imagem pode chegar antes da mensagem do Kafka, e as que
 // nunca ganharem um Acesso somem na limpeza.
 async function receber(req, res) {
@@ -85,16 +88,28 @@ async function receber(req, res) {
     await fs.mkdir(mosaicosDir, { recursive: true });
     await fs.writeFile(temporario, corpo);
     await fs.rename(temporario, destino);
-    return res.status(201).json({ mensagem: "Mosaico recebido.", messageId: id });
   } catch (error) {
     await fs.rm(temporario, { force: true }).catch(() => {});
     return erroInterno(res, "Erro ao gravar mosaico:", error);
   }
+
+  try {
+    // reenvio do mesmo id: atualiza o tamanho e mantém o recebido_em original
+    await MosaicoModel.registrar(id, corpo.length);
+  } catch (error) {
+    // sem a linha a imagem nunca apareceria no relatório: apaga o arquivo e o I7 pode reenviar
+    await fs.rm(destino, { force: true }).catch(() => {});
+    const dica = error.code === "ER_NO_SUCH_TABLE" ? " (aplique migracoes/002_mosaico.sql)" : "";
+    return erroInterno(res, `Erro ao registrar mosaico${dica}:`, error);
+  }
+
+  return res.status(201).json({ mensagem: "Mosaico recebido.", messageId: id });
 }
 
 // ---------- Leitura pelo app: GET /api/mosaicos/:messageId?exp=&sig= ----------
 
-// Sem login (a tag de imagem não envia o token): vale o link assinado que GET /api/acessos devolve.
+// Sem login (a tag de imagem não envia o token): vale o link assinado que GET /api/acessos (ou
+// GET /api/acessos/:messageId/imagem, para um link novo) devolve.
 async function enviar(req, res) {
   const id = String(req.params.messageId).toLowerCase();
   if (!UUID.test(id)) {
@@ -109,13 +124,18 @@ async function enviar(req, res) {
     return res.status(410).json({ erro: "Link da imagem expirado. Recarregue o relatório." });
   }
 
+  const { mosaicosDir, mosaicoRetencaoDias } = lerConfigAcessos();
   try {
-    const imagem = await fs.readFile(caminhoDoMosaico(lerConfigAcessos().mosaicosDir, id));
+    const imagem = await fs.readFile(caminhoDoMosaico(mosaicosDir, id));
     res.set({ "Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff" });
     return res.type("image/jpeg").send(imagem);
   } catch (error) {
     if (error.code === "ENOENT") {
-      return res.status(404).json({ erro: "Imagem não encontrada (as imagens são apagadas depois de 1 hora)." });
+      return res.status(404).json({
+        erro:
+          `Imagem não encontrada (as imagens ficam ${mosaicoRetencaoDias} dias, e as mais antigas ` +
+          "saem antes se o espaço reservado a elas acabar).",
+      });
     }
     return erroInterno(res, "Erro ao ler mosaico:", error);
   }
@@ -129,4 +149,5 @@ module.exports = {
   receber,
   enviar,
   caminhoDoMosaico,
+  UUID,
 };
