@@ -320,6 +320,33 @@ test("AcessoModel: a lista e o link novo só trazem leituras com imagem (INNER J
   assert.deepEqual(chamadas[1].params, ["x", CNPJ_A]);
 });
 
+test("AcessoModel.listar: dono e convidadoDe por subconsulta no CNPJ da leitura, sem LEFT JOIN", async (t) => {
+  const original = pool.query;
+  t.after(() => (pool.query = original));
+  let sql = "";
+  pool.query = async (s) => {
+    sql = s;
+    return [[{ messageId: "x", confianca: null, dono: "Ana, Bruno", convidadoDe: null }]];
+  };
+
+  const [linha] = await AcessoModel.listar({ cnpj: CNPJ_A, desde: new Date("2026-12-01T03:00:00Z") });
+  for (const [tabela, campo] of [
+    ["Veiculo_Empresa", "dono"],
+    ["Veiculo_Convidado", "convidadoDe"],
+  ]) {
+    const subconsulta = new RegExp(
+      `\\(SELECT GROUP_CONCAT\\(DISTINCT (.+) ORDER BY \\1 SEPARATOR ', '\\)\\s+FROM ${tabela} v\\s+` +
+        `INNER JOIN Usuario u ON u\\.email = v\\.fkemail\\s+` +
+        `WHERE v\\.placa = a\\.placa AND v\\.f_CNPJ = a\\.f_CNPJ\\) AS ${campo}`
+    );
+    assert.match(sql, subconsulta, campo);
+  }
+  assert.ok(sql.includes("COALESCE(NULLIF(TRIM(u.Nome), ''), u.email)"), "sem Nome, o email");
+  assert.doesNotMatch(sql, /LEFT JOIN/, "um veículo com dois donos não duplica a linha da lista");
+  assert.doesNotMatch(sql, /data_entrada|data_saida/, "convite em qualquer período");
+  assert.deepEqual(linha, { messageId: "x", confianca: null, dono: "Ana, Bruno", convidadoDe: null });
+});
+
 test("AcessoModel.estatisticas: sem JOIN com Mosaico e com a contagem por hora UTC", async (t) => {
   const original = pool.query;
   t.after(() => (pool.query = original));
@@ -585,6 +612,34 @@ test("relatório: filtros, paginação e imagemUrl sempre preenchida (a lista s�
   for (const ruim of ["periodo=30d", "resultado=talvez", "lado=meio", "pagina=0", "pagina=x"]) {
     assert.equal((await get(`/api/acessos?${ruim}`)).status, 400, ruim);
   }
+});
+
+test("relatório: dono e convidadoDe vão para o app como o model devolve (null sem cadastro)", async (t) => {
+  const id = (n) => `${String(n).padStart(8, "0")}-3333-4333-8333-333333333333`;
+  trocar(t, AcessoModel, {
+    listar: async () => [
+      linhaDeAcesso(id(1), { dono: "Ana, Bruno", convidadoDe: null }),
+      linhaDeAcesso(id(2), { dono: null, convidadoDe: "Gabriel" }),
+      linhaDeAcesso(id(3), { dono: null, convidadoDe: null }),
+    ],
+  });
+
+  const app = express();
+  app.use("/api/acessos", acessoRoutes);
+  const api = await subir(app);
+  t.after(() => api.fechar());
+  const r = await fetch(`${api.url}/api/acessos`, { headers: { Authorization: `Bearer ${TOKENS.empresa}` } });
+  assert.equal(r.status, 200);
+
+  const { acessos } = await r.json();
+  assert.deepEqual(
+    acessos.map(({ dono, convidadoDe }) => ({ dono, convidadoDe })),
+    [
+      { dono: "Ana, Bruno", convidadoDe: null },
+      { dono: null, convidadoDe: "Gabriel" },
+      { dono: null, convidadoDe: null },
+    ]
+  );
 });
 
 test("link novo da imagem: 200 para a leitura da empresa; 404 para a de outra empresa; 400 sem UUID", async (t) => {

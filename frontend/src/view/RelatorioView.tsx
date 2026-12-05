@@ -15,6 +15,7 @@ import { useRelatorioController } from "@/controllers/useRelatorioController";
 import {
   Acesso,
   PERIODOS,
+  donoLegivel,
   formatarDataHora,
   ladoLegivel,
   motivoLegivel,
@@ -144,6 +145,7 @@ type ItemProps = {
 
 function ItemAcesso({ acesso, imagem, onErroImagem, onPress }: ItemProps) {
   const liberado = acesso.resultado === "liberado";
+  const semCadastro = !acesso.dono && !acesso.convidadoDe;
   return (
     <Pressable
       style={({ pressed }) => [s.item, pressed && s.itemPressionado]}
@@ -166,6 +168,9 @@ function ItemAcesso({ acesso, imagem, onErroImagem, onPress }: ItemProps) {
             </View>
           )}
         </View>
+        <Text style={[s.itemDono, semCadastro && s.itemSemCadastro]} numberOfLines={1}>
+          {donoLegivel(acesso)}
+        </Text>
         <Text style={s.itemData}>{formatarDataHora(acesso.capturadoEm)}</Text>
         <Text style={s.itemMotivo} numberOfLines={1}>
           <Text style={{ color: liberado ? Cores.sucesso : Cores.erro }}>{resultadoLegivel(acesso.resultado)}</Text>
@@ -214,6 +219,8 @@ const s = StyleSheet.create({
   itemPlaca: { color: Cores.texto, fontSize: 16, letterSpacing: 1, fontFamily: "Poppins_700Bold" },
   selo: { borderWidth: 1, borderColor: Cores.borda, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2 },
   seloTxt: { color: Cores.texto, fontSize: 12, fontFamily: "Poppins_600SemiBold" },
+  itemDono: { color: Cores.texto, fontSize: 13, marginTop: 2, fontFamily: "Poppins_500Medium" },
+  itemSemCadastro: { color: Cores.textoSecundario, fontFamily: "Poppins_400Regular" },
   itemData: { color: Cores.textoSecundario, fontSize: 13, marginTop: 2, fontFamily: "Poppins_400Regular" },
   itemMotivo: { color: Cores.texto, fontSize: 13, marginTop: 2, fontFamily: "Poppins_500Medium" },
 
