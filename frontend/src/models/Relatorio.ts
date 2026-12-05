@@ -21,6 +21,9 @@ export interface Acesso {
   motivo: string;
   confianca: number | null;
   capturadoEm: string; // ISO em UTC, ex.: "2026-12-02T14:05:00Z"
+  // nomes de quem tem o veículo no condomínio e de quem o cadastrou como convidado, pelos cadastros de agora (null: ninguém)
+  dono: string | null;
+  convidadoDe: string | null;
   // caminho relativo, com link assinado que vale 60 minutos. Sempre vem: a lista só traz leituras
   // com imagem guardada
   imagemUrl: string;
@@ -91,6 +94,13 @@ export function resultadoLegivel(resultado: ResultadoAcesso): string {
   if (resultado === "liberado") return "Liberado";
   if (resultado === "negado") return "Negado";
   return "Não liberado";
+}
+
+// Texto da lista e da legenda: o dono, "Convidado de <nome>" ou "Sem cadastro"
+export function donoLegivel(acesso: Acesso): string {
+  if (acesso.dono) return acesso.dono;
+  if (acesso.convidadoDe) return `Convidado de ${acesso.convidadoDe}`;
+  return "Sem cadastro";
 }
 
 export function ladoLegivel(lado: LadoAcesso | null): string {

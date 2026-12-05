@@ -2,7 +2,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useSessao } from "@/contexts/SessaoContext";
-import { Acesso, Periodo, formatarHora, ladoLegivel } from "@/models/Relatorio";
+import { Acesso, Periodo, donoLegivel, formatarHora, ladoLegivel } from "@/models/Relatorio";
 import { relatorioService } from "@/services/relatorioService";
 import { useVoltar } from "@/utils/navegacao";
 
@@ -160,7 +160,8 @@ export function useRelatorioController() {
     selecionado,
     abrir: setSelecionado,
     fechar: () => setSelecionado(null),
-    legenda: (a: Acesso) => `${ladoLegivel(a.lado)} · ${nomeEmpresa} · ${a.placa} · ${formatarHora(a.capturadoEm)}`,
+    legenda: (a: Acesso) =>
+      `${ladoLegivel(a.lado)} · ${nomeEmpresa} · ${a.placa} · ${donoLegivel(a)} · ${formatarHora(a.capturadoEm)}`,
     voltar,
   };
 }
