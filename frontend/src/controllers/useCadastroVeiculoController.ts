@@ -1,14 +1,14 @@
-import { useRouter } from "expo-router";
 import { useState } from "react";
 
 import { useSessao } from "@/contexts/SessaoContext";
 import { CadastroVeiculo } from "@/models/Veiculo";
 import { veiculoService } from "@/services/veiculoService";
+import { useVoltar } from "@/utils/navegacao";
 
 type Feedback = { tipo: "erro" | "sucesso"; texto: string } | null;
 
 export function useCadastroVeiculoController() {
-  const router = useRouter();
+  const voltar = useVoltar();
   const { usuario, empresaAtual } = useSessao();
 
   // usuário comum cadastra para si; empresa e adm escolhem o e-mail
@@ -52,7 +52,7 @@ export function useCadastroVeiculoController() {
         cor,
         emailUsuario: emailUsuario.trim(),
       });
-      router.back(); // a lista recarrega sozinha ao ganhar foco
+      voltar(); // a lista recarrega sozinha ao ganhar foco
     } catch (error) {
       setFeedback({
         tipo: "erro",
@@ -70,6 +70,6 @@ export function useCadastroVeiculoController() {
     loading,
     feedback,
     emailTravado,
-    voltar: () => router.back(),
+    voltar,
   };
 }

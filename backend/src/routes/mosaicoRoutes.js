@@ -17,7 +17,7 @@ router.post(
   MosaicoController.receber
 );
 
-// App -> A8: link assinado devolvido por GET /api/acessos (sem login)
+// App -> A8: link assinado devolvido por GET /api/acessos ou GET /api/acessos/:messageId/imagem (sem login)
 router.get("/:messageId", MosaicoController.enviar);
 
 router.use(MosaicoController.erroAoLerCorpo);

@@ -4,9 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { useSessao } from "@/contexts/SessaoContext";
 import { VeiculoVinculado } from "@/models/Veiculo";
 import { veiculoService } from "@/services/veiculoService";
+import { useVoltar } from "@/utils/navegacao";
 
 export function useVeiculosVinculadosController() {
   const router = useRouter();
+  const voltar = useVoltar();
   const { empresaAtual } = useSessao();
 
   // empresa e adm veem todos, buscam por placa e removem de qualquer usuário
@@ -78,6 +80,6 @@ export function useVeiculosVinculadosController() {
     confirmarRemocao,
     removendo,
     cadastrarNovo: () => router.push("/cadastro-veiculo"),
-    voltar: () => router.back(),
+    voltar,
   };
 }

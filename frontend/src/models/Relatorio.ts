@@ -1,10 +1,16 @@
-export type Periodo = "hoje" | "7d";
+export type Periodo = "hoje" | "7d"; // lista do relatório
+export type PeriodoEstatisticas = Periodo | "30d";
 export type ResultadoAcesso = "liberado" | "negado" | "baixa_confianca";
 export type LadoAcesso = "entrada" | "saida";
 
 export const PERIODOS: { id: Periodo; titulo: string }[] = [
   { id: "hoje", titulo: "Hoje" },
   { id: "7d", titulo: "7 dias" },
+];
+
+export const PERIODOS_ESTATISTICAS: { id: PeriodoEstatisticas; titulo: string }[] = [
+  ...PERIODOS,
+  { id: "30d", titulo: "30 dias" },
 ];
 
 export interface Acesso {
@@ -15,7 +21,9 @@ export interface Acesso {
   motivo: string;
   confianca: number | null;
   capturadoEm: string; // ISO em UTC, ex.: "2026-12-02T14:05:00Z"
-  imagemUrl: string | null; // caminho relativo, com link assinado; null quando a imagem já foi apagada
+  // caminho relativo, com link assinado que vale 60 minutos. Sempre vem: a lista só traz leituras
+  // com imagem guardada
+  imagemUrl: string;
 }
 
 export interface PaginaAcessos {
@@ -23,6 +31,16 @@ export interface PaginaAcessos {
   pagina: number;
   porPagina: number;
   temMais: boolean;
+}
+
+// Um ponto do gráfico da tela Estatísticas: uma hora (período "hoje") ou um dia (7 e 30 dias),
+// no fuso do condomínio
+export interface PontoSerie {
+  inicio: string; // ISO em UTC
+  rotulo: string; // "14h" ou "04/12"
+  liberados: number;
+  negados: number;
+  baixaConfianca: number;
 }
 
 export interface EstatisticasAcessos {
@@ -34,6 +52,26 @@ export interface EstatisticasAcessos {
   saidas: number;
   porMotivo: Record<string, number>;
   placasMaisFrequentes: { placa: string; total: number }[];
+  agrupamento: "hora" | "dia";
+  serie: PontoSerie[];
+}
+
+const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
+
+// Texto do leitor de tela de cada barra, ex.: "14h: 3 liberados, 1 negado, 0 incertas"
+export function descreverPonto(p: PontoSerie): string {
+  return (
+    `${p.rotulo}: ${plural(p.liberados, "liberado", "liberados")}, ` +
+    `${plural(p.negados, "negado", "negados")}, ${plural(p.baixaConfianca, "incerta", "incertas")}`
+  );
+}
+
+// Rótulos do eixo espaçados para caber no celular: a cada 3 horas (00h, 03h, 06h...); por dia,
+// todos até 7 pontos e, acima disso, a cada 5 dias contando de hoje para trás.
+export function mostrarRotulo(agrupamento: "hora" | "dia", indice: number, quantidade: number): boolean {
+  if (agrupamento === "hora") return indice % 3 === 0;
+  if (quantidade <= 7) return true;
+  return (quantidade - 1 - indice) % 5 === 0;
 }
 
 const MOTIVOS: Record<string, string> = {

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "expo-router";
 
 import { atualizarPerfil, buscarPerfil } from "@/services/perfilService";
 import { useSessao } from "@/contexts/SessaoContext";
 import { ABAS_USUARIO, abasPorFuncao } from "@/models/HomeEmpresa";
 import { PerfilUsuario } from "@/models/Perfil";
+import { useIrParaInicio, useVoltar } from "@/utils/navegacao";
 
 export function usePerfilController() {
-  const router = useRouter();
   const { sair, empresaAtual } = useSessao(); // mesmo "sair" usado na home
+  // Vai direto para a home da sessão atual (dismissTo; ver utils/navegacao)
+  const irParaHome = useIrParaInicio();
+  const voltar = useVoltar();
 
   const [perfil, setPerfil] = useState<PerfilUsuario | null>(null);
   const [nome, setNome] = useState("");
@@ -97,13 +99,6 @@ export function usePerfilController() {
         ? abasPorFuncao(perfil.ehAdmin ? "adm" : "comum")
         : ABAS_USUARIO;
 
-  // Vai direto para a home da sessão atual. dismissTo volta para ela se já estiver na pilha
-  // (evita empilhar a home duas vezes); senão, navega até ela.
-  function irParaHome() {
-    const rota = empresaAtual ? "/home-empresa" : "/home-usuario";
-    router.dismissTo(rota as any);
-  }
-
   return {
     perfil,
     nome, setNome,
@@ -112,7 +107,7 @@ export function usePerfilController() {
     confirmarSenha, setConfirmarSenha,
     carregando, salvando, erro, sucesso,
     podeSalvar, salvar, recarregar: carregar,
-    voltar: () => (router.canGoBack() ? router.back() : irParaHome()),
+    voltar,
     irParaHome,
     abasFooter,
     sair,
