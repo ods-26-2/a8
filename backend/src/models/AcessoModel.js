@@ -14,6 +14,18 @@ function paraDatetimeUtc(data) {
 const COLUNAS_DA_LISTA = `a.message_id AS messageId, a.placa, a.lado, a.resultado, a.motivo, a.confianca,
   DATE_FORMAT(a.capturado_em, '%Y-%m-%dT%H:%i:%sZ') AS capturadoEm`;
 
+// Nome do usuário; sem Nome, o email.
+const NOME_DO_USUARIO = "COALESCE(NULLIF(TRIM(u.Nome), ''), u.email)";
+
+// Usuários que têm a placa da leitura em `tabela` (Veiculo_Empresa ou Veiculo_Convidado), no CNPJ
+// da própria leitura e pelos cadastros de agora: nomes em ordem alfabética, sem repetir, ou NULL.
+// Subconsulta e não LEFT JOIN: um veículo com dois donos duplicaria a linha e quebraria a
+// paginação. A chave primária das duas tabelas começa pela placa e serve de índice.
+const nomesDoCadastro = (tabela) => `(SELECT GROUP_CONCAT(DISTINCT ${NOME_DO_USUARIO} ORDER BY ${NOME_DO_USUARIO} SEPARATOR ', ')
+     FROM ${tabela} v
+     INNER JOIN Usuario u ON u.email = v.fkemail
+    WHERE v.placa = a.placa AND v.f_CNPJ = a.f_CNPJ)`;
+
 // Sempre filtra pela empresa e pelo início do período; o resto é opcional.
 function montarFiltro({ cnpj, desde, resultado, lado, placa }) {
   const condicoes = ["a.f_CNPJ = ?", "a.capturado_em >= ?"];
@@ -59,10 +71,14 @@ const AcessoModel = {
 
   // Acessos da empresa desde `desde`, do mais recente para o mais antigo. Só as leituras que têm
   // imagem guardada (linha em Mosaico): a imagem e a leitura saem da lista juntas.
+  // `dono`: quem tem o veículo vinculado ao condomínio; `convidadoDe`: quem o cadastrou como
+  // convidado nele, em qualquer período. Sem cadastro, null.
   async listar({ cnpj, desde, resultado = null, lado = null, placa = null, limite = 20, offset = 0 }) {
     const f = montarFiltro({ cnpj, desde, resultado, lado, placa });
     const [rows] = await pool.query(
-      `SELECT ${COLUNAS_DA_LISTA}
+      `SELECT ${COLUNAS_DA_LISTA},
+              ${nomesDoCadastro("Veiculo_Empresa")} AS dono,
+              ${nomesDoCadastro("Veiculo_Convidado")} AS convidadoDe
          FROM Acesso a
          INNER JOIN Mosaico m ON m.message_id = a.message_id
         WHERE ${f.sql}
