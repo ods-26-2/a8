@@ -1,7 +1,8 @@
 // Recebe o valor de uma mensagem do tópico ods.i7.plate_read, valida e confere a placa no banco.
 // Não conhece o Kafka (recebe só os bytes), então é testável sem broker.
-// Não grava nada: o resultado vai para o log. Por isso receber o mesmo evento duas vezes
-// não causa efeito duplicado (guia do Kafka, seção 4.4).
+// O resultado vai para o log e, se `registro` vier (o consumidor passa o AcessoModel), cada decisão
+// é gravada na tabela Acesso, uma linha por message_id: receber o mesmo evento duas vezes não
+// duplica o registro (INSERT IGNORE; guia do Kafka, seção 4.4).
 
 const { validarLeituraPlaca } = require("./validarLeituraPlaca");
 const { interpretarSourceId } = require("../cancela/camera");
@@ -40,6 +41,10 @@ function paraHorarioLocal(isoUtc, fuso) {
  *   6. caso contrário                        -> negado (nao_cadastrado)
  * "Da empresa" = do CNPJ da câmera. Sem CNPJ (formato antigo, câmera desconhecida ou sem
  * source_id), as consultas valem para QUALQUER empresa, como antes (compatibilidade).
+ *
+ * Além de { resultado, motivo }, devolve `cnpjDaPlaca` quando uma consulta achou a placa: o CNPJ
+ * que o PlacaModel devolve (ou null, se o modelo devolver só true/false). Serve para o registro
+ * do acesso saber a empresa quando a câmera não traz CNPJ; não muda a decisão.
  */
 async function decidir(leitura, modelo, config) {
   if (leitura.confianca < config.confiancaMinima) {
@@ -50,28 +55,56 @@ async function decidir(leitura, modelo, config) {
     return { resultado: RESULTADO.LIBERADO, motivo: "saida" };
   }
   const cnpj = camera ? camera.cnpj : null;
-  if (await modelo.placaVinculadaAEmpresa(leitura.placa, cnpj)) {
-    return { resultado: RESULTADO.LIBERADO, motivo: "veiculo_vinculado" };
+  const vinculada = await modelo.placaVinculadaAEmpresa(leitura.placa, cnpj);
+  if (vinculada) {
+    return { resultado: RESULTADO.LIBERADO, motivo: "veiculo_vinculado", cnpjDaPlaca: cnpjAchado(vinculada) };
   }
   const local = paraHorarioLocal(leitura.capturadoEm, config.fusoHorario);
-  if (await modelo.convidadoNoPeriodo(leitura.placa, local, cnpj)) {
-    return { resultado: RESULTADO.LIBERADO, motivo: "convidado_no_periodo" };
+  const noPeriodo = await modelo.convidadoNoPeriodo(leitura.placa, local, cnpj);
+  if (noPeriodo) {
+    return { resultado: RESULTADO.LIBERADO, motivo: "convidado_no_periodo", cnpjDaPlaca: cnpjAchado(noPeriodo) };
   }
-  if (await modelo.convidadoCadastrado(leitura.placa, cnpj)) {
-    return { resultado: RESULTADO.NEGADO, motivo: "convidado_fora_do_periodo" };
+  const convidado = await modelo.convidadoCadastrado(leitura.placa, cnpj);
+  if (convidado) {
+    return { resultado: RESULTADO.NEGADO, motivo: "convidado_fora_do_periodo", cnpjDaPlaca: cnpjAchado(convidado) };
   }
   return { resultado: RESULTADO.NEGADO, motivo: "nao_cadastrado" };
 }
 
+// O PlacaModel devolve o CNPJ onde achou a placa; modelos que devolvem true/false não dizem qual.
+function cnpjAchado(achado) {
+  return typeof achado === "string" ? achado : null;
+}
+
+// Linha da tabela Acesso para a leitura decidida.
+function dadosDoAcesso(leitura, decisao, cnpjDaPlaca) {
+  const camera = interpretarSourceId(leitura.sourceId);
+  return {
+    messageId: leitura.messageId,
+    placa: leitura.placa,
+    // empresa do acesso: a da câmera; sem CNPJ na câmera (formato antigo), a empresa onde a placa
+    // foi achada; se nenhuma, null (a linha fica gravada, mas nenhuma empresa a vê no relatório)
+    cnpj: (camera && camera.cnpj) || cnpjDaPlaca || null,
+    lado: camera ? camera.tipo : null, // null: câmera desconhecida
+    sourceId: leitura.sourceId,
+    resultado: decisao.resultado,
+    motivo: decisao.motivo,
+    confianca: leitura.confianca,
+    classe: leitura.classeVeiculo,
+    capturadoEm: leitura.capturadoEm, // ISO em UTC
+  };
+}
+
 /**
  * @param valor   bytes (Buffer) ou texto da mensagem
- * @param deps    { modelo, config: { topico, confiancaMinima, fusoHorario }, acionador?, log }
+ * @param deps    { modelo, config: { topico, confiancaMinima, fusoHorario }, acionador?, registro?, log }
  *                `acionador` (opcional): se vier, a leitura LIBERADA aciona a cancela.
+ *                `registro` (opcional): se vier, cada leitura decidida é gravada com registro.registrar().
  * @returns { estado: "processada" | "descartada", ... }
  * Mensagem inválida NÃO lança erro (é descartada e registrada no log).
  * Falha de banco LANÇA o erro: o Kafka não confirma a mensagem e ela é lida de novo.
  */
-async function processarMensagem(valor, { modelo, config, acionador = null, log = console }) {
+async function processarMensagem(valor, { modelo, config, acionador = null, registro = null, log = console }) {
   if (valor === null || valor === undefined) {
     log.warn("[KAFKA] mensagem descartada: sem conteúdo");
     return { estado: "descartada", motivo: "sem conteúdo" };
@@ -92,7 +125,7 @@ async function processarMensagem(valor, { modelo, config, acionador = null, log 
   }
 
   const leitura = validacao.leitura;
-  const decisao = await decidir(leitura, modelo, config);
+  const { cnpjDaPlaca = null, ...decisao } = await decidir(leitura, modelo, config);
 
   log.log(
     `[KAFKA] ${leitura.placa} (${leitura.classeVeiculo}, confiança ${leitura.confianca}) ` +
@@ -101,6 +134,13 @@ async function processarMensagem(valor, { modelo, config, acionador = null, log 
 
   // Só leitura liberada aciona a cancela. O acionador nunca lança erro.
   const cancela = decisao.resultado === RESULTADO.LIBERADO && acionador ? await acionador.acionar(leitura) : null;
+
+  // Grava a decisão para o relatório do app. Vem depois da cancela para não atrasá-la e para a
+  // saída (que não consulta o banco) continuar abrindo com o banco fora do ar. Falha do banco
+  // LANÇA o erro: o Kafka reentrega a mensagem e o INSERT IGNORE pelo message_id evita duplicata.
+  if (registro) {
+    await registro.registrar(dadosDoAcesso(leitura, decisao, cnpjDaPlaca));
+  }
 
   return { estado: "processada", leitura, ...decisao, cancela };
 }

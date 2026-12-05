@@ -1,12 +1,12 @@
 # Leitura de placas via Kafka (integração com o I7)
 
-O I7 (leitura de placas) publica no Kafka um evento a cada placa lida na câmera. O backend do a8 consome esses eventos, **confere se a placa está cadastrada** (veículo de uma empresa ou convidado no período) e mostra o resultado no log. Quando o veículo é liberado, aciona a cancela (por enquanto simulada).
+O I7 (leitura de placas) publica no Kafka um evento a cada placa lida na câmera. O backend do a8 consome esses eventos, **confere se a placa está cadastrada** (veículo de uma empresa ou convidado no período), mostra o resultado no log e grava a decisão na tabela `Acesso`, que alimenta o relatório do app. Quando o veículo é liberado, aciona a cancela (por enquanto simulada).
 
 ```
-câmera → I7 → Kafka (ods.i7.plate_read) → backend a8 (consumidor) → confere no banco → resultado no log
+câmera → I7 → Kafka (ods.i7.plate_read) → backend a8 (consumidor) → confere no banco → resultado no log e em Acesso
 ```
 
-O consumidor roda dentro do próprio backend (`backend/src/kafka/`). Ele fica **desligado** até `KAFKA_ATIVO=true`, e, se o broker estiver fora do ar, a API continua funcionando normalmente. **Não cria tabelas nem grava nada no banco**: só consulta `Veiculo_Empresa` e `Veiculo_Convidado`.
+O consumidor roda dentro do próprio backend (`backend/src/kafka/`). Ele fica **desligado** até `KAFKA_ATIVO=true`, e, se o broker estiver fora do ar, a API continua funcionando normalmente. Consulta `Veiculo_Empresa` e `Veiculo_Convidado` e grava cada decisão em `Acesso` (seção 3).
 
 > **Entrada, saída e empresa vêm do `source_id` da câmera** (o I7 usa o valor de `SOURCE_ID` do `.env` dele). Só dois nomes de câmera são aceitos, sem variações:
 >
@@ -66,7 +66,7 @@ Para conferir o endereço que o container recebeu: `docker exec a8-backend print
 
 Para acompanhar as leituras em tempo real: `docker logs -f --tail 20 a8-backend` (Ctrl+C só fecha a visualização; o consumidor continua).
 
-Não há migração de banco para esta integração.
+Bancos criados antes do registro de acessos precisam da migração `migracoes/001_acesso.sql` (seção 3) **antes** de subir o backend novo.
 
 **1.4. Só para testes no Kafka local da Jetson: a ponte (`docker-compose.ponte.yml`).** Na homologação o A8 usa o Kafka da nuvem e nada desta seção é necessário. O broker da Jetson anuncia o endereço `localhost:9092` (configuração `advertised.listeners`). O cliente conecta no `KAFKA_BROKER`, recebe esse endereço e passa a usá-lo; dentro do container, `localhost` é o próprio backend, e o log mostra `Connection error ... broker: "localhost:9092" ... ECONNREFUSED`. Enquanto o broker não for corrigido, a ponte resolve: um container `socat` que divide a rede do backend, responde em `localhost:9092` e repassa para a Jetson.
 
@@ -105,15 +105,34 @@ Quando o resultado é `liberado`, o consumidor também **aciona a cancela** da c
 
 **Horários.** A hora da leitura chega em UTC (`occurred_at`). Os períodos de convidados são guardados como o app os digita (horário local, sem fuso), então a comparação converte a hora da leitura para `FUSO_HORARIO`.
 
-## 3. Como o consumidor se comporta
+## 3. Registro de acessos
+
+Cada leitura decidida (liberada, negada ou de baixa confiança) vira uma linha na tabela `Acesso`, que alimenta a tela **Relatório** do app (só o login da empresa e os adms a veem). Mensagens descartadas na validação não são gravadas.
+
+| Coluna | O que guarda |
+|---|---|
+| `message_id` | id do evento do I7. É único: a reentrega do Kafka não duplica a linha (`INSERT IGNORE`) |
+| `placa`, `classe`, `confianca` | dados da leitura |
+| `f_CNPJ`, `lado`, `source_id` | empresa e lado da câmera (`lado` vazio se a câmera for desconhecida) |
+| `resultado`, `motivo` | a decisão (tabela da seção 2) |
+| `capturado_em` | hora da leitura (`occurred_at`), em UTC |
+
+- **Empresa no formato antigo:** com câmera sem CNPJ (`cam-entrada`, ou nome desconhecido), o `f_CNPJ` é o da empresa onde a placa foi achada (vinculada ou convidada; se estiver em mais de uma, vale a primeira encontrada). Se a placa não foi achada, se a câmera é a de saída antiga (`cam-saida`) ou se a confiança é baixa, o `f_CNPJ` fica vazio e a linha não aparece no relatório de nenhuma empresa.
+- **Sem FK para `Empresa`:** o CNPJ vem da câmera e pode não existir no banco; a leitura é gravada mesmo assim.
+- **Falha do banco:** a gravação acontece logo depois da cancela. Se falhar, o erro é lançado e o Kafka reentrega a mensagem, como nas consultas.
+- **Retenção:** 7 dias (`ACESSO_RETENCAO_DIAS`). O backend apaga as linhas mais velhas ao subir e a cada 5 minutos (`[LIMPEZA] N imagens e M acessos apagados` no log).
+- **Imagens:** o I7 envia o mosaico JPEG de cada leitura publicada para `POST /api/mosaicos/<message_id>`, com `Authorization: Bearer <MOSAICO_TOKEN>` e `Content-Type: image/jpeg`. Respostas: `201` gravada; `400` id que não é UUID ou corpo vazio; `401` token errado; `413` acima de `MOSAICO_TAMANHO_MAX_KB`; `415` não é JPEG; `503` recebimento desligado (`MOSAICO_TOKEN` vazio). A imagem pode chegar antes ou depois da mensagem do Kafka e fica guardada 1 hora (`MOSAICO_RETENCAO_MIN`); depois o app mostra "imagem expirada". O app abre a imagem por um link assinado que vale 10 minutos. Variáveis e volume em [`docker.md`](docker.md).
+- **Bancos que já existem:** aplique `migracoes/001_acesso.sql` antes de subir o backend novo. Sem a tabela, a gravação falha e o consumidor fica tentando a mesma mensagem.
+
+## 4. Como o consumidor se comporta
 
 - **Valida antes de usar** (guia do Kafka, seção 4.3): campos obrigatórios do envelope, `schema` e versão (`1.x`), estrutura do payload e formato da placa (Mercosul `AAA9A99` ou antiga `AAA9999`). Mensagem inválida é **descartada** e o motivo vai para o log (`[KAFKA] mensagem descartada: ...`).
-- **Duplicatas não fazem mal:** como nada é gravado, receber o mesmo evento duas vezes só repete a linha do log (guia, seção 4.4).
+- **Duplicatas não fazem mal:** receber o mesmo evento duas vezes repete a linha do log, mas não duplica o registro em `Acesso` (`INSERT IGNORE` pelo `message_id`; guia, seção 4.4).
 - **Não perde leitura:** se o banco falhar, o erro não é engolido; o Kafka não confirma a mensagem e ela é lida de novo depois.
 - **Cuidado com o broker compartilhado** (guia, seção 4.5): se a conexão cair, as novas tentativas esperam cada vez mais (de 0,5 s até 60 s), e não há polling em laço apertado. Se o broker estiver fora do ar quando o backend sobe, ele tenta de novo a cada 60 s até conectar. Ao receber `SIGTERM` (`docker stop`), o consumidor sai do grupo e encerra.
 - **Ordem:** uma mensagem por vez, na ordem em que chegaram.
 
-## 4. Testar
+## 5. Testar
 
 **Sem Kafka e sem banco** (testes automáticos, com eventos reais gerados pelo publicador do I7):
 
@@ -126,9 +145,9 @@ npm test
 
 Evite deixar um consumidor de teste rodando em segundo plano: o broker é compartilhado por todas as squads. Também não deixe dois backends (por exemplo, nuvem e laboratório) ligados com o mesmo `KAFKA_GROUP_ID`: eles dividem as mensagens entre si. Para testar no seu computador com o da nuvem ligado, use outro grupo no `backend/.env` local (ex.: `KAFKA_GROUP_ID=A8-acesso-local`).
 
-## 5. Limitações e próximos passos
+## 6. Limitações e próximos passos
 
 - **Câmeras no formato antigo** (`cam-entrada` sem CNPJ) continuam procurando em qualquer empresa, por compatibilidade, para não gerar erros na semana de testes de homologação (a build `inf_a8` da Jetson publica `cam-entrada`). Quando todas as câmeras usarem `<CNPJ>/cam-...`, o formato antigo pode ser retirado (`backend/src/cancela/camera.js`).
 - **Ponte para o broker da Jetson** (seção 1.4): só para testes no Kafka local da Jetson, enquanto ela anunciar `localhost:9092`. Com o Kafka da nuvem não é usada.
-- **A cancela é simulada** (só escreve no log) e o consumidor **não guarda histórico** de leituras: as duas coisas são decisões de escopo da equipe (ver [`cancela.md`](cancela.md) e o `MUDANCAS_VER5.md` do repositório do I7).
+- **A cancela é simulada** (só escreve no log), por decisão de escopo da equipe (ver [`cancela.md`](cancela.md) e o `MUDANCAS_VER5.md` do repositório do I7). O histórico de leituras é curto de propósito: 7 dias de acessos e 1 hora de imagens (seção 3).
 - O tópico `ods.i7.plate_read` segue o padrão das outras squads (`ods.<componente>.<evento>`); o guia do Kafka sugere `ods.veiculo.placa_lida` para o I7. Se a TRA-1 decidir mudar, basta trocar `KAFKA_TOPICO`.
