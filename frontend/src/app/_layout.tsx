@@ -1,7 +1,9 @@
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { Platform } from "react-native";
 
 import { Cores } from "@/constants/parkflow";
+import { TITULO_PADRAO, TITULOS } from "@/constants/titulos";
 import { SessaoProvider, useSessao } from "@/contexts/SessaoContext";
 
 function Rotas() {
@@ -13,7 +15,15 @@ function Rotas() {
   const naEmpresa = !!empresaAtual;
 
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: Cores.fundo } }}>
+    <Stack
+      screenOptions={{ headerShown: false, contentStyle: { backgroundColor: Cores.fundo } }}
+      // O Expo Router desliga o título automático; na web, a tela que ganha o foco põe o seu na aba
+      screenListeners={({ route }) => ({
+        focus: () => {
+          if (Platform.OS === "web") document.title = TITULOS[route.name] ?? TITULO_PADRAO;
+        },
+      })}
+    >
       {/* Usuário logado que ainda não escolheu empresa */}
       <Stack.Protected guard={logado && !naEmpresa}>
         <Stack.Screen name="home-usuario" />
